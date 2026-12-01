@@ -593,7 +593,16 @@ export type StreamFailureKind =
   | 'file_unavailable'
   | 'io_error';
 
-export type StderrClass = 'demux' | 'decode' | 'filter' | 'encode' | 'mux' | 'io' | 'unknown';
+/** hwaccel: the GPU device, its driver or its encode/decode sessions failed (ADR 0010 D1), not the media. */
+export type StderrClass = 'demux' | 'decode' | 'filter' | 'encode' | 'mux' | 'io' | 'hwaccel' | 'unknown';
+
+/**
+ * The hardware Transcode backend and whether it works (ADR 0010 D1; contract ServerInfo.features.hardwareTranscode).
+ * off: TRANSCODE_HWACCEL=none. probing: the check of the whole GPU chain is running. ready: it passed, so the
+ * Decision Engine may transcode sources above 1080p. failed: the check or a run failed (reason), re-checked with
+ * a growing delay.
+ */
+export type HardwareTranscodeStatus = Required<ApiSchemas['ServerInfo']['features']>['hardwareTranscode'];
 
 /**
  * Delivery's own record of a failure (doc 04 §8, ADR 0003 D7, doc 02 §3.11). The Session Manager
@@ -676,4 +685,9 @@ export interface StreamDeliveryPort {
   stop(ref: StreamRef, reason: StreamStopReason): Promise<void>;
   /** null for an unknown stream, or a stopped one past its tombstone TTL. */
   status(ref: StreamRef): Promise<StreamStatus | null>;
+  /**
+   * The hardware Transcode state, read on every decision (ADR 0010 D8). Synchronous, unlike the rest: it is a
+   * cached value, and across C1 the worker would push it instead of answering a call per decision.
+   */
+  hardwareTranscode(): HardwareTranscodeStatus;
 }

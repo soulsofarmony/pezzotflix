@@ -12,6 +12,7 @@ import { playbackModule } from '../src/modules/playback/index.ts';
 import type { CapabilityOverride } from '../src/modules/playback/overrides.ts';
 import type { PlaybackPlan } from '../src/shared/playback-plan.ts';
 import type {
+  HardwareTranscodeStatus,
   CatalogReadPort,
   PlayableItem,
   ProfilePlaybackPort,
@@ -79,7 +80,13 @@ export class FakeDelivery implements StreamDeliveryPort {
   stopFailures = 0;
   /** Preview sheets every started stream reports (sheet urls under its own token); null: none. */
   trickplay: { intervalMs: number; tileWidth: number; tileHeight: number; columns: number; rows: number; count: number } | null = null;
+  /** What hardwareTranscode() reports (ADR 0010): off by default. */
+  hardware: HardwareTranscodeStatus = { backend: 'none', state: 'off', reason: null };
   private n = 0;
+
+  hardwareTranscode(): HardwareTranscodeStatus {
+    return { ...this.hardware };
+  }
 
   gateStart(): Gate {
     const g = new Gate();

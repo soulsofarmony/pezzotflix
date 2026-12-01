@@ -73,6 +73,11 @@ const Env = z.object({
   SCRATCH_MAX_BYTES: byteSize.default(20 * 1024 ** 3),
   MAX_SESSIONS: z.coerce.number().int().min(1).default(1),
   MAX_TRANSCODES: z.coerce.number().int().min(0).default(1),
+  /**
+   * Hardware backend of the Transcode of sources above 1080p (ADR 0010 D1): none (default) keeps them on Direct
+   * Play and Direct Stream only (P2); nvenc needs an NVIDIA GPU in the container (deploy/compose.gpu-nvidia.yaml).
+   */
+  TRANSCODE_HWACCEL: z.enum(['none', 'nvenc']).default('none'),
   SESSION_TIMEOUT_S: z.coerce.number().int().min(10).default(150), // > 2 min: a hidden tab runs its heartbeat timer about once a minute
   /** Longest a start or a session may wait without a stream (STREAM_PREPARING) before 500 STREAM_FAILED. */
   PLAYBACK_PREPARING_MAX_S: z.coerce.number().int().min(10).default(900),

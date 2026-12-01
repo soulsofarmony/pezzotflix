@@ -8,6 +8,8 @@ import { aac, ac3, audio, chrome, dv, edge, facts, file, firefox, googleTv, pref
 
 const F1 = '01936f0e-0000-7000-8000-000000000001';
 const F2 = '01936f0e-0000-7000-8000-000000000002';
+/** Constraints with the hardware backend ready (ADR 0010 D8). */
+const GPU: DecideInput['constraints'] = { transcode: 'available', transcodeMaxBitrateBps: 20_000_000, hardwareTranscode: { backend: 'nvenc' }, hardwareUnavailable: null };
 
 function input(files: PlayableFile[], caps: ClientCapabilities, o: Partial<DecideInput> = {}): DecideInput {
   return {
@@ -16,7 +18,7 @@ function input(files: PlayableFile[], caps: ClientCapabilities, o: Partial<Decid
     prefs: prefs(),
     selection: {},
     startPositionMs: 0,
-    constraints: { transcode: 'available', transcodeMaxBitrateBps: 20_000_000 },
+    constraints: { transcode: 'available', transcodeMaxBitrateBps: 20_000_000, hardwareTranscode: null, hardwareUnavailable: null },
     exclusions: [],
     ...o,
   };
@@ -256,7 +258,7 @@ describe('video (doc 04 §4.2, S2 H2/H3, H11, P2)', () => {
     expect(d).toMatchObject({ ok: false, code: 'NO_COMPATIBLE_PLAN' });
     expect(codes(d)).toEqual(expect.arrayContaining(['dv_p5_transcode', 'transcode_limited']));
     expect(d.ok ? null : d.reasons.find((r) => r.code === 'transcode_limited')?.message).toBe(
-      'Dolby Vision profilo 5 senza un livello base HDR10, HLG o SDR: la transcodifica software non può convertirlo',
+      'Dolby Vision profilo 5 senza un livello base HDR10, HLG o SDR: non convertibile dalla transcodifica',
     );
   });
 
@@ -283,6 +285,7 @@ describe('video (doc 04 §4.2, S2 H2/H3, H11, P2)', () => {
       maxBitrateBps: 20_000_000,
       toneMap: 'none',
       causes: ['codec'],
+      pipeline: 'software',
     });
     expect(p.audio?.action).toEqual({ kind: 'copy' });
     expect(codes(d)).toContain('video_codec_unsupported');
@@ -326,7 +329,7 @@ describe('video (doc 04 §4.2, S2 H2/H3, H11, P2)', () => {
     ['disabled', 'Servirebbe una transcodifica, ma è disattivata (MAX_TRANSCODES = 0)'],
     ['busy', 'Servirebbe una transcodifica, ma tutti i posti di transcodifica sono occupati (P4)'],
   ] as const)('Transcode %s (P4) → NO_COMPATIBLE_PLAN with transcode_disabled', (state, message) => {
-    const d = decide(input([file(F1, facts([sdr1080({ codec: 'vc1' }), aac(1, 'ita')]))], chrome(), { constraints: { transcode: state, transcodeMaxBitrateBps: 20_000_000 } }));
+    const d = decide(input([file(F1, facts([sdr1080({ codec: 'vc1' }), aac(1, 'ita')]))], chrome(), { constraints: { transcode: state, transcodeMaxBitrateBps: 20_000_000, hardwareTranscode: null, hardwareUnavailable: null } }));
     expect(d.ok).toBe(false);
     expect(d.ok ? [] : d.reasons.map((r) => r.message)).toContain(message);
   });
@@ -790,7 +793,7 @@ describe('gap cases', () => {
 
   it('burn-in with the transcode slot busy: dropped, Direct Play goes on', () => {
     const f = file(F1, facts([sdr1080(), aac(1, 'ita'), sub(2, { codec: 'dvd_subtitle' })]));
-    const d = decide(input([f], chrome(), { selection: { subtitle: pick('s2') }, constraints: { transcode: 'busy', transcodeMaxBitrateBps: 20_000_000 } }));
+    const d = decide(input([f], chrome(), { selection: { subtitle: pick('s2') }, constraints: { transcode: 'busy', transcodeMaxBitrateBps: 20_000_000, hardwareTranscode: null, hardwareUnavailable: null } }));
     expect(plan(d).mode).toBe('direct_play');
     expect(d.ok && d.droppedSubtitleTrackId).toBe('s2');
     expect(plan(d).reasons.map((r) => r.message).join(' ')).toContain('tutti i posti di transcodifica sono occupati');
@@ -951,7 +954,7 @@ describe('Italian messages: one case per reason code (F2b)', () => {
     ['subtitle_burn_in', () => decide(input([vobSub()], edge(), { selection: { subtitle: pick('s2') } })), 'Sottotitoli VobSub (fre) impressi nel video: il client non sa visualizzarli'],
     [
       'subtitle_dropped',
-      () => decide(input([vobSub()], chrome(), { selection: { subtitle: pick('s2') }, constraints: { transcode: 'disabled', transcodeMaxBitrateBps: 20_000_000 } })),
+      () => decide(input([vobSub()], chrome(), { selection: { subtitle: pick('s2') }, constraints: { transcode: 'disabled', transcodeMaxBitrateBps: 20_000_000, hardwareTranscode: null, hardwareUnavailable: null } })),
       'Sottotitoli VobSub (fre) non visualizzabili: Servirebbe una transcodifica, ma è disattivata (MAX_TRANSCODES = 0)',
     ],
     [
@@ -960,8 +963,13 @@ describe('Italian messages: one case per reason code (F2b)', () => {
       'Sorgente 3840×2160 oltre 1080p: servirebbe una transcodifica, non disponibile a questa risoluzione (P2)',
     ],
     [
+      'transcode_hardware',
+      () => decide(input([uhdRemux()], { ...firefox(), video: firefox().video.filter((v) => v.codec !== 'hevc') }, { constraints: { ...GPU } })),
+      'Transcodifica su GPU (NVENC): 3840×2160 HDR10 → 1920×1080 SDR',
+    ],
+    [
       'transcode_disabled',
-      () => decide(input([high10()], chrome(), { constraints: { transcode: 'busy', transcodeMaxBitrateBps: 20_000_000 } })),
+      () => decide(input([high10()], chrome(), { constraints: { transcode: 'busy', transcodeMaxBitrateBps: 20_000_000, hardwareTranscode: null, hardwareUnavailable: null } })),
       'Servirebbe una transcodifica, ma tutti i posti di transcodifica sono occupati (P4)',
     ],
     [
@@ -1012,6 +1020,7 @@ describe('Italian messages: one case per reason code (F2b)', () => {
       subtitle_burn_in: true,
       subtitle_dropped: true,
       transcode_limited: true,
+      transcode_hardware: true,
       transcode_disabled: true,
       format_excluded: true,
       replanned_after_failure: true,
@@ -1035,5 +1044,184 @@ describe('Italian messages: one case per reason code (F2b)', () => {
     expect(excluded(twoAac, [{ dimension: 'audio', action: 'copy', codec: 'aac', profile: 'LC', cause: 'client', error: 'MEDIA_ERR_DECODE' }])).toContain(
       "Copia dell'audio AAC esclusa dopo un errore di riproduzione (MEDIA_ERR_DECODE)",
     );
+  });
+});
+
+describe('hardware Transcode above 1080p (ADR 0010 D2, D4, D8)', () => {
+  /** A browser without HEVC: a UHD source cannot be copied, as for Il settimo sigillo on a PC without HEVC 10 bit. */
+  const noHevc = (): ClientCapabilities => ({ ...chrome(), video: chrome().video.filter((v) => v.codec !== 'hevc') });
+  const gpu = (o: Partial<DecideInput['constraints']> = {}): Partial<DecideInput> => ({ constraints: { ...GPU, ...o } });
+  const uhd = (v = video(), id = F1) => file(id, facts([v, ac3(1, 'ita')]));
+  const limited = (d: Decision): string[] => (d.ok ? d.plan.reasons : d.reasons).filter((r) => r.code === 'transcode_limited').map((r) => r.message);
+
+  it('4K HDR10 without the backend: the P2 limit as before', () => {
+    const d = decide(input([uhd()], noHevc()));
+    expect(d).toMatchObject({ ok: false, code: 'NO_COMPATIBLE_PLAN' });
+    expect(limited(d)).toEqual(['Sorgente 3840×2160 oltre 1080p: servirebbe una transcodifica, non disponibile a questa risoluzione (P2)']);
+  });
+
+  it('4K HDR10 with the backend ready: 1080p SDR H.264 on the GPU, the reason names backend and output', () => {
+    const d = decide(input([uhd()], noHevc(), gpu()));
+    const p = plan(d);
+    expect(p.mode).toBe('transcode');
+    expect(p.video).toEqual({
+      kind: 'transcode',
+      source: expect.objectContaining({ codec: 'hevc', width: 3840, height: 2160 }),
+      codec: 'h264',
+      width: 1920,
+      height: 1080,
+      maxBitrateBps: 20_000_000,
+      toneMap: 'to_sdr',
+      causes: ['codec'],
+      pipeline: 'nvenc',
+    });
+    expect(p.reasons.map((r) => r.message)).toEqual(
+      expect.arrayContaining(['HDR10 convertito in SDR (tone-mapping) per la transcodifica H.264', 'Transcodifica su GPU (NVENC): 3840×2160 HDR10 → 1920×1080 SDR']),
+    );
+    expect(codes(d)).not.toContain('transcode_limited');
+  });
+
+  it('scope keeps the aspect ratio (scope 3840×1600 → 1920×800) and Direct Stream still wins when it works', () => {
+    expect(plan(decide(input([uhd(video({ height: 1600 }))], noHevc(), gpu()))).video).toMatchObject({ width: 1920, height: 800, pipeline: 'nvenc' });
+    expect(plan(decide(input([uhd()], chrome(), gpu()))).mode).toBe('direct_stream');
+  });
+
+  it('sources up to 1080p stay on the software pipeline with the backend ready', () => {
+    const p = plan(decide(input([file(F1, facts([sdr1080({ codec: 'vc1', profile: 'Advanced' }), aac(1, 'ita')]))], chrome(), gpu())));
+    expect(p.video).toMatchObject({ kind: 'transcode', pipeline: 'software' });
+    expect(p.reasons.map((r) => r.code)).not.toContain('transcode_hardware');
+  });
+
+  it.each([
+    ['DV P7 (HDR10 base)', dv(7, 6), 'Transcodifica su GPU (NVENC): 3840×2160 HDR10 (livello base Dolby Vision) → 1920×1080 SDR'],
+    ['DV P8.1', dv(8, 1), 'Transcodifica su GPU (NVENC): 3840×2160 HDR10 (livello base Dolby Vision) → 1920×1080 SDR'],
+    ['HDR10+', video({ hdr: 'HDR10+' }), 'Transcodifica su GPU (NVENC): 3840×2160 HDR10+ → 1920×1080 SDR'],
+    ['AV1 Main 10 HDR10', video({ codec: 'av1', profile: 'Main' }), 'Transcodifica su GPU (NVENC): 3840×2160 HDR10 → 1920×1080 SDR'],
+    ['SDR 10 bit', video({ hdr: 'SDR', colorTransfer: 'bt709', colorPrimaries: 'bt709' }), 'Transcodifica su GPU (NVENC): 3840×2160 SDR → 1920×1080 SDR'],
+    ['8 bit 4:2:0', video({ hdr: 'SDR', profile: 'Main', bitDepth: 8, pixFmt: 'yuv420p' }), 'Transcodifica su GPU (NVENC): 3840×2160 SDR → 1920×1080 SDR'],
+    ['unknown chroma (pixFmt null)', video({ pixFmt: null }), 'Transcodifica su GPU (NVENC): 3840×2160 HDR10 → 1920×1080 SDR'],
+  ])('%s → GPU Transcode', (_name, v, message) => {
+    // AV1 in a browser without AV1 Main 10 either.
+    const caps = { ...noHevc(), video: noHevc().video.filter((c) => c.codec !== 'av1') };
+    const p = plan(decide(input([uhd(v)], caps, gpu())));
+    expect(p.video).toMatchObject({ kind: 'transcode', pipeline: 'nvenc', toneMap: v.hdr === 'SDR' ? 'none' : 'to_sdr' });
+    expect(p.reasons.find((r) => r.code === 'transcode_hardware')?.message).toBe(message);
+  });
+
+  it('documents a missing check: the facts carry no field order, so nothing keeps an interlaced 4K source off the GPU (ADR 0010 D4)', () => {
+    // There is no interlacing field to set: any 4K source the other limits accept goes to the GPU chain, which
+    // has no deinterlacer (transcode-args tests). UHD Blu-ray is progressive only: an accepted risk.
+    expect(plan(decide(input([uhd()], noHevc(), gpu()))).video).toMatchObject({ pipeline: 'nvenc' });
+  });
+
+  it('a source wider than 1920 but at most 1080 high (2048×858) counts as above 1080p', () => {
+    const wide = uhd(video({ width: 2048, height: 858 }));
+    expect(limited(decide(input([wide], noHevc())))).toEqual(['Sorgente 2048×858 oltre 1080p: servirebbe una transcodifica, non disponibile a questa risoluzione (P2)']);
+    const p = plan(decide(input([wide], noHevc(), gpu())));
+    expect(p.video).toMatchObject({ kind: 'transcode', pipeline: 'nvenc', width: 1920, height: 804 });
+    expect(p.reasons.find((r) => r.code === 'transcode_hardware')?.message).toBe('Transcodifica su GPU (NVENC): 2048×858 HDR10 → 1920×804 SDR');
+  });
+
+  it.each([
+    ['checking', { backend: 'nvenc', state: 'probing', reason: null }, 'Sorgente 3840×2160 oltre 1080p: transcodifica su GPU (NVENC) momentaneamente non disponibile (verifica in corso)'],
+    [
+      'failed',
+      { backend: 'nvenc', state: 'failed', reason: 'Verifica NVENC non riuscita: CUDA_ERROR_NO_DEVICE' },
+      'Sorgente 3840×2160 oltre 1080p: transcodifica su GPU (NVENC) momentaneamente non disponibile (Verifica NVENC non riuscita: CUDA_ERROR_NO_DEVICE)',
+    ],
+    ['failed without a reason', { backend: 'nvenc', state: 'failed', reason: null }, 'Sorgente 3840×2160 oltre 1080p: transcodifica su GPU (NVENC) momentaneamente non disponibile (verifica non riuscita)'],
+  ] as const)('backend configured but %s: no plan, and the limit says it is temporary, not P2', (_name, down, message) => {
+    const d = decide(input([uhd()], noHevc(), { constraints: { ...GPU, hardwareTranscode: null, hardwareUnavailable: { ...down } } }));
+    expect(d).toMatchObject({ ok: false, code: 'NO_COMPATIBLE_PLAN' });
+    expect(limited(d)).toEqual([message]);
+  });
+
+  it('a 12-bit source of unknown chroma (pixFmt null) is excluded from the GPU chain', () => {
+    const caps: ClientCapabilities = { ...chrome(), video: [{ codec: 'h264', profiles: ['high'], maxBitDepth: 8, maxWidth: 1920, maxHeight: 1080 }], hdr: [] };
+    const d = decide(input([uhd(video({ pixFmt: null, bitDepth: 12 }))], caps, gpu()));
+    expect(d).toMatchObject({ ok: false, code: 'NO_COMPATIBLE_PLAN' });
+    expect(limited(d)).toEqual(['Campionamento a 12 bit oltre 1080p: non ancora supportato dalla transcodifica GPU']);
+  });
+
+  it.each([
+    ['DV P5', dv(5, 0), ['Dolby Vision profilo 5 senza un livello base HDR10, HLG o SDR: non convertibile dalla transcodifica']],
+    ['HLG', video({ hdr: 'HLG', colorTransfer: 'arib-std-b67' }), ['HLG oltre 1080p: non ancora supportato dalla transcodifica GPU']],
+    ['DV P8.4 (HLG base)', dv(8, 4), ['Dolby Vision su livello base HLG oltre 1080p: non ancora supportato dalla transcodifica GPU']],
+    ['DV P8.2 (SDR base)', dv(8, 2), ['Dolby Vision su livello base SDR oltre 1080p: non ancora supportato dalla transcodifica GPU']],
+    ['4:2:2', video({ pixFmt: 'yuv422p10le' }), ['Campionamento yuv422p10le oltre 1080p: non ancora supportato dalla transcodifica GPU']],
+    ['4:4:4 12 bit', video({ pixFmt: 'yuv444p12le' }), ['Campionamento yuv444p12le oltre 1080p: non ancora supportato dalla transcodifica GPU']],
+    ['H.264 4K', video({ codec: 'h264', profile: 'High', hdr: 'SDR', bitDepth: 8, pixFmt: 'yuv420p' }), ['Video H.264 oltre 1080p: non ancora supportato dalla transcodifica GPU']],
+    ['VP9', video({ codec: 'vp9', profile: 'Profile 2' }), ['Video VP9 oltre 1080p: non ancora supportato dalla transcodifica GPU']],
+  ])('%s above 1080p: excluded from the GPU chain with its own reason', (_name, v, messages) => {
+    const caps: ClientCapabilities = { ...chrome(), video: [{ codec: 'h264', profiles: ['high'], maxBitDepth: 8, maxWidth: 1920, maxHeight: 1080 }], hdr: [] };
+    const d = decide(input([uhd(v)], caps, gpu()));
+    expect(d).toMatchObject({ ok: false, code: 'NO_COMPATIBLE_PLAN' });
+    expect(limited(d)).toEqual(messages);
+    expect(limited(d).join(' ')).not.toMatch(/software|\(P2\)/);
+  });
+
+  it('the same limits as the software Transcode: busy, disabled, no HLS, no H.264 decoder, excluded by a failure', () => {
+    const busy = decide(input([uhd()], noHevc(), gpu({ transcode: 'busy' })));
+    expect(codes(busy)).toContain('transcode_disabled');
+    expect(busy.ok).toBe(false);
+    expect(codes(decide(input([uhd()], noHevc(), gpu({ transcode: 'disabled' }))))).toContain('transcode_disabled');
+    const noHls = { ...noHevc(), protocols: noHevc().protocols.filter((x) => x !== 'hls-fmp4') };
+    expect(decide(input([uhd()], noHls, gpu())).ok).toBe(false);
+    const noH264 = { ...noHevc(), video: noHevc().video.filter((c) => c.codec !== 'h264') };
+    expect(codes(decide(input([uhd()], noH264, gpu())))).toContain('video_codec_unsupported');
+    const excluded: PlanExclusion = { dimension: 'video', fileId: F1, mode: 'transcode', cause: 'server', error: 'process_exit' };
+    expect(codes(decide(input([uhd()], noHevc(), { ...gpu(), exclusions: [excluded] })))).toContain('format_excluded');
+  });
+
+  it('a subtitle that needs a burn-in on 4K is dropped with its reason, with or without the backend; never burned', () => {
+    const f = file(F1, facts([video(), ac3(1, 'ita'), sub(2, { codec: 'dvd_subtitle', language: 'fre' })]));
+    const ds = decide(input([f], edge(), { ...gpu(), selection: { subtitle: pick('s2') } }));
+    expect(plan(ds).mode).toBe('direct_play');
+    expect(ds.ok && ds.droppedSubtitleTrackId).toBe('s2');
+    expect(plan(ds).reasons.find((r) => r.code === 'subtitle_dropped')?.message).toBe('Sottotitoli VobSub (fre) non visualizzabili: in un video oltre 1080p non si possono imprimere');
+    // Transcoded for the video: the GPU plan has no burned track either.
+    const tx = decide(input([f], noHevc(), { ...gpu(), selection: { subtitle: pick('s2') } }));
+    expect(plan(tx).video).toMatchObject({ pipeline: 'nvenc', causes: ['codec'] });
+    expect(plan(tx).subtitles.selected).toBeNull();
+    expect(plan(tx).reasons.find((r) => r.code === 'subtitle_dropped')?.message).toBe('Sottotitoli VobSub (fre) non visualizzabili: in un video oltre 1080p non si possono imprimere');
+    // Above 1080p the reason is the burn-in itself, never a GPU limit (HLG) or the backend's state.
+    const hlg = file(F1, facts([video({ hdr: 'HLG', colorTransfer: 'arib-std-b67' }), ac3(1, 'ita'), sub(2, { codec: 'dvd_subtitle', language: 'fre' })]));
+    for (const constraints of [GPU, { ...GPU, hardwareTranscode: null, hardwareUnavailable: { backend: 'nvenc', state: 'probing', reason: null } } as const]) {
+      const h = decide(input([hlg], edge(), { constraints, selection: { subtitle: pick('s2') } }));
+      expect(plan(h).reasons.find((r) => r.code === 'subtitle_dropped')?.message).toBe('Sottotitoli VobSub (fre) non visualizzabili: in un video oltre 1080p non si possono imprimere');
+    }
+    // A PGS the client renders is served as before.
+    const pgs = plan(decide(input([file(F1, facts([video(), ac3(1, 'ita'), sub(2)]))], noHevc(), { ...gpu(), selection: { subtitle: pick('s2') } })));
+    expect(pgs.subtitles.selected).toMatchObject({ trackId: 's2', delivery: 'client_render' });
+  });
+
+  describe('version choice between two transcodes: quality first, the software pipeline only at equal quality', () => {
+    it('4K HDR10 → 1080p SDR on the GPU and 1080p HDR10 in software: same output, the software one wins', () => {
+      const hd = file(F2, facts([video({ width: 1920, height: 1080 }), ac3(1, 'ita')]));
+      const d = decide(input([uhd(), hd], noHevc(), gpu()));
+      expect(plan(d).file.fileId).toBe(F2);
+      expect(plan(d).video).toMatchObject({ pipeline: 'software', width: 1920, height: 1080 });
+      expect(plan(d).reasons[0]?.message).toBe('Scelta la versione 1080p HEVC HDR10: stessa qualità di 2160p HEVC HDR10, senza transcodifica su GPU');
+    });
+
+    it('a 576p DVD never beats a 4K converted to 1080p', () => {
+      const dvd = file(F2, facts([sdr1080({ codec: 'mpeg2video', profile: 'Main', width: 720, height: 576 }), ac3(1, 'ita')]));
+      const d = decide(input([uhd(), dvd], noHevc(), gpu()));
+      expect(plan(d).file.fileId).toBe(F1);
+      expect(plan(d).video).toMatchObject({ pipeline: 'nvenc' });
+      expect(plan(d).reasons[0]?.message).toBe('Scelta la versione 2160p HEVC HDR10: qualità superiore a 576p MPEG-2');
+    });
+
+    it('without the backend the 1080p version plays and the 4K one explains why not', () => {
+      const hd = file(F2, facts([video({ width: 1920, height: 1080 }), ac3(1, 'ita')]));
+      const d = decide(input([uhd(), hd], noHevc()));
+      expect(plan(d).file.fileId).toBe(F2);
+      expect(d.ok && d.candidates.find((c) => c.fileId === F1)?.mode).toBeNull();
+    });
+  });
+
+  it('the plan survives JSON with its pipeline', () => {
+    const p = plan(decide(input([uhd()], noHevc(), gpu())));
+    expect(JSON.parse(JSON.stringify(p))).toEqual(p);
   });
 });

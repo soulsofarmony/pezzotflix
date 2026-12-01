@@ -1,17 +1,19 @@
 // F1b.4 through the delivery service and the contract routes, with a fake ffmpeg (no tools needed): the
 // embedded subtitle extraction (growing response, 503 while queued, two passes merged with PTS dedupe, the
 // pass-1 file meanwhile, the cache with Range, playback.subtitle_ready per session, one extraction per file
-// shared and cancelled when no stream needs it, failure) and the software Transcode (synthetic grid, forced
-// keyframes, restart on Bₖ, burn-in of image and text tracks, refusals).
+// shared and cancelled when no stream needs it, failure) and the Transcode (synthetic grid, forced keyframes,
+// restart on Bₖ, burn-in of image and text tracks, refusals; the GPU chain and a GPU lost by a run, ADR 0010).
 import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { PassThrough } from 'node:stream';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { createDeliveryProbe, type DeliveryProbe } from '../src/modules/delivery/probe.ts';
+import type { ChildLike, ExitInfo } from '../src/modules/delivery/process.ts';
 import { fingerprint } from '../src/modules/delivery/subtitle-cache.ts';
 import { fakeMkv } from './helpers/delivery-builders.ts';
 import { type FakeExtractOptions, fakeExtractor, supSegments, vttOf } from './helpers/delivery-fake-extract.ts';
 import { type Behavior, fakeFfmpeg, type FakeRun } from './helpers/delivery-fake-ffmpeg.ts';
-import { harness, type Harness } from './helpers/delivery-harness.ts';
+import { harness, type Harness, type HarnessOptions } from './helpers/delivery-harness.ts';
 import { tempDir } from './helpers/delivery-media.ts';
 import type { DirectPlayPlan, DirectStreamPlan, PlaybackPlan, ServedSubtitle, TranscodePlan, VideoSource } from '../src/shared/playback-plan.ts';
 import type { StreamHandle } from '../src/shared/ports.ts';
@@ -47,7 +49,7 @@ const PGS: ServedSubtitle = { trackId: 's3', source: { kind: 'embedded', streamI
 const TEXT: ServedSubtitle = { trackId: 's4', source: { kind: 'embedded', streamIndex: 4 }, codec: 'subrip', language: 'ita', forced: false, delivery: 'sidecar', format: 'webvtt' };
 
 const streamPlan = (over: Partial<DirectStreamPlan> = {}): DirectStreamPlan => ({
-  planVersion: 1,
+  planVersion: 2,
   mode: 'direct_stream',
   protocol: 'hls-fmp4',
   file: fileOf('Cues/Cues.mkv'),
@@ -61,7 +63,7 @@ const streamPlan = (over: Partial<DirectStreamPlan> = {}): DirectStreamPlan => (
 });
 
 const playPlan = (): DirectPlayPlan => ({
-  planVersion: 1,
+  planVersion: 2,
   mode: 'direct_play',
   protocol: 'progressive',
   file: fileOf('Play/Play.mp4', 'mp4'),
@@ -74,11 +76,11 @@ const playPlan = (): DirectPlayPlan => ({
 });
 
 const transcodePlan = (over: Partial<TranscodePlan> = {}, v: Partial<TranscodePlan['video']> = {}): TranscodePlan => ({
-  planVersion: 1,
+  planVersion: 2,
   mode: 'transcode',
   protocol: 'hls-fmp4',
   file: fileOf('Cues/Cues.mkv'),
-  video: { kind: 'transcode', source: video, codec: 'h264', width: 1280, height: 720, maxBitrateBps: 8_000_000, toneMap: 'none', causes: ['resolution'], ...v },
+  video: { kind: 'transcode', source: video, codec: 'h264', width: 1280, height: 720, maxBitrateBps: 8_000_000, toneMap: 'none', causes: ['resolution'], pipeline: 'software', ...v },
   audio: { source: audioSource, action: { kind: 'copy' } },
   subtitles: { selected: null, served: [] },
   startPositionMs: 0,
@@ -91,6 +93,8 @@ let h: Harness;
 let fx = fakeExtractor();
 let behaviors: Behavior[] = [{ kind: 'ok' }];
 let runs: FakeRun[] = [];
+/** The hardware Transcode check of the next open(): default none (TRANSCODE_HWACCEL unset). */
+let hardware: HarnessOptions['hardware'];
 /** Sidecar conversions to ASS (burn-in): a fake that writes a header, or fails for a file named "*.bad.srt". */
 let conversions: { absPath: string; format: string; outPath: string }[] = [];
 const convertSidecar = async (absPath: string, format: string, outPath: string): Promise<void> => {
@@ -114,6 +118,7 @@ async function open(env: Record<string, string> = {}, extract: FakeExtractOption
     extractSpawn: fx.spawn,
     extractTimings: { cancelGraceMs: 100, pollMs: 20 },
     convertSidecar,
+    ...(hardware ? { hardware } : {}),
   });
 }
 
@@ -123,6 +128,7 @@ afterEach(async () => {
   behaviors = [{ kind: 'ok' }];
   runs = [];
   conversions = [];
+  hardware = undefined;
 });
 
 const get = (url: string, headers: Record<string, string> = {}) => h.app.inject({ method: 'GET', url, headers });
@@ -524,5 +530,105 @@ describe('software Transcode', () => {
       failure: { kind: 'process_exit', class: 'format', suspect: 'subtitle', exclusion: { dimension: 'subtitle', trackId: 's3', delivery: 'burned' } },
     });
     expect(runs).toHaveLength(1);
+  });
+});
+
+describe('GPU Transcode (ADR 0010 D3, D1)', () => {
+  const uhd: VideoSource = { ...video, codec: 'hevc', profile: 'Main 10', width: 3840, height: 2160, bitDepth: 10, hdr: 'HDR10' };
+  const gpuPlan = (v: Partial<TranscodePlan['video']> = {}) =>
+    transcodePlan({}, { source: uhd, width: 1920, height: 1080, toneMap: 'to_sdr', causes: ['codec'], pipeline: 'nvenc', ...v });
+  /** The check's ffmpeg: every step exits 0, so the backend becomes ready. */
+  const passingCheck = (): ChildLike => {
+    const stdout = new PassThrough();
+    const stderr = new PassThrough();
+    const exited = new Promise<ExitInfo>((r) =>
+      queueMicrotask(() => {
+        stdout.end();
+        stderr.end();
+        r({ exitCode: 0, signal: null, error: null });
+      }),
+    );
+    return { stdout, stderr, exited, kill: () => true };
+  };
+
+  it('a source above 1080p on the nvenc pipeline starts (no P2 refusal): the GPU chain, the same grid and forced IDRs', async () => {
+    await open();
+    const handle = await startOk(gpuPlan());
+    expect(handle).toMatchObject({ mode: 'transcode', protocol: 'hls-fmp4' });
+    const args = runs[0]!.args;
+    expect(args).toContain('h264_nvenc');
+    expect(args).not.toContain('libx264');
+    expect(args.join(' ')).toContain('-hwaccel cuda -hwaccel_output_format cuda -i file:');
+    expect(readFileSync(args[args.indexOf('-/force_key_frames:v') + 1]!, 'utf8')).toBe(Array.from({ length: 15 }, (_, i) => `${i * 4}.000`).join(','));
+    const main = (await get(handle.locators.stream)).body;
+    expect(main).toContain('RESOLUTION=1920x1080');
+    expect(main).toContain('VIDEO-RANGE=SDR');
+    expect((await get(`${hlsBase(handle)}seg-0-00012.m4s`)).statusCode).toBe(200);
+    expect(runs.map((r) => r.seek)).toEqual([null, 44]);
+    expect(runs[1]!.args).toContain('h264_nvenc');
+    // The software pipeline still refuses the same source.
+    expect(await h.delivery.port.start(transcodePlan({}, { source: uhd }), 'sess-2')).toMatchObject({ ok: false, code: 'STREAM_FAILED' });
+  });
+
+  it('the port reports the backend: off without TRANSCODE_HWACCEL; ready once the check passes', async () => {
+    await open();
+    expect(h.delivery.port.hardwareTranscode()).toEqual({ backend: 'none', state: 'off', reason: null });
+    await h.close();
+    hardware = { spawn: passingCheck };
+    await open({ TRANSCODE_HWACCEL: 'nvenc' });
+    expect(h.delivery.port.hardwareTranscode()).toEqual({ backend: 'nvenc', state: 'probing', reason: null });
+    expect(await h.delivery.startHardwareCheck()).toEqual({ backend: 'nvenc', state: 'ready', reason: null });
+    expect(h.delivery.port.hardwareTranscode().state).toBe('ready');
+  });
+
+  it('a run that loses the GPU (stderr class hwaccel) fails the stream as a video failure and marks the backend failed', async () => {
+    const device = '[h264_nvenc @ 0x1] [error] OpenEncodeSessionEx failed: out of memory (10): (no details)\n[vost#0:0/h264_nvenc @ 0x2] [error] Error while opening encoder\n';
+    behaviors = [{ kind: 'exit', after: 2, stderr: device }];
+    hardware = { spawn: passingCheck };
+    await open({ TRANSCODE_HWACCEL: 'nvenc' });
+    await h.delivery.startHardwareCheck();
+    const handle = await startOk(gpuPlan());
+    expect((await get(`${hlsBase(handle)}seg-0-00003.m4s`)).statusCode).toBe(500);
+    expect(await h.delivery.port.status({ streamId: handle.streamId })).toMatchObject({
+      state: 'failed',
+      failure: { kind: 'process_exit', class: 'stream', suspect: 'video', exclusion: null, stderrClass: 'hwaccel', terminal: true },
+    });
+    expect(h.delivery.port.hardwareTranscode()).toEqual({
+      backend: 'nvenc',
+      state: 'failed',
+      reason: 'Errore della GPU durante una transcodifica: [h264_nvenc] [error] OpenEncodeSessionEx failed: out of memory (10): (no details)',
+    });
+    // One automatic retry, then terminal (ADR 0003 D7).
+    expect(runs).toHaveLength(2);
+  });
+
+  it("NVDEC that cannot set up this file's decoder is the file's failure (class decode): the backend stays ready", async () => {
+    const setup = '[hevc @ 0x1] [error] hwaccel initialisation returned error.\n[hevc @ 0x1] Failed setup for format cuda: hwaccel initialisation returned error.\n';
+    behaviors = [{ kind: 'exit', after: 2, stderr: setup }];
+    hardware = { spawn: passingCheck };
+    await open({ TRANSCODE_HWACCEL: 'nvenc' });
+    await h.delivery.startHardwareCheck();
+    const handle = await startOk(gpuPlan());
+    expect((await get(`${hlsBase(handle)}seg-0-00003.m4s`)).statusCode).toBe(500);
+    // The default blame: a stream failure; the Session Manager then excludes this file's Transcode (doc 04 §8).
+    expect(await h.delivery.port.status({ streamId: handle.streamId })).toMatchObject({
+      state: 'failed',
+      failure: { kind: 'process_exit', class: 'stream', exclusion: null, stderrClass: 'decode', terminal: true },
+    });
+    expect(h.delivery.port.hardwareTranscode()).toEqual({ backend: 'nvenc', state: 'ready', reason: null });
+  });
+
+  it('a burn-in on the nvenc pipeline is refused before any extraction or conversion, excluding the burn-in only', async () => {
+    await open();
+    const before = { conversions: conversions.length, extractions: fx.runs.length };
+    const plan = gpuPlan();
+    plan.subtitles = { selected: { trackId: 's3', source: { kind: 'embedded', streamIndex: 3 }, codec: 'subrip', delivery: 'burned' }, served: [] };
+    expect(await h.delivery.port.start(plan, 'sess')).toMatchObject({
+      ok: false,
+      code: 'STREAM_FAILED',
+      failure: { class: 'format', suspect: 'subtitle', exclusion: { dimension: 'subtitle', trackId: 's3', delivery: 'burned', fileId: 'cues', cause: 'server' } },
+    });
+    expect({ conversions: conversions.length, extractions: fx.runs.length }).toEqual(before);
+    expect(runs).toHaveLength(0);
   });
 });

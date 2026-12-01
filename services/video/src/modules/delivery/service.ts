@@ -46,6 +46,7 @@ import { progressiveMimeType, servedAudioBps } from './codecs.ts';
 import { directStreamArgs, OUTPUT_TS_OFFSET_MS } from './ffmpeg-args.ts';
 import { buildGrid, segmentAt, type SegmentGrid } from './grid.ts';
 import { HlsStream, ScratchQuota } from './hls-stream.ts';
+import { createHardwareTranscode, type HardwareTranscodeDeps, hwaccelLine } from './hw-transcode.ts';
 import { buildKeyframeIndex, IndexBuildError, KeyframeCache, type KeyframeIndex } from './keyframe-index.ts';
 import { resolveMediaFile } from './media-file.ts';
 import { createParameterSetsCheck } from './parameter-sets.ts';
@@ -71,7 +72,17 @@ import {
   type TrickplayEntry,
   trickplayTransfer,
 } from './trickplay.ts';
-import { type BurnSource, forcedKeyframeList, TRANSCODE_EARLY_MS, transcodeArgs, transcodeBlame, transcodeGrid, transcodeLateMs, transcodeVideoBitrate } from './transcode-args.ts';
+import {
+  type BlameFn,
+  type BurnSource,
+  forcedKeyframeList,
+  TRANSCODE_EARLY_MS,
+  transcodeArgs,
+  transcodeBlame,
+  transcodeGrid,
+  transcodeLateMs,
+  transcodeVideoBitrate,
+} from './transcode-args.ts';
 
 export const MEDIA_BASE = '/video/media/s';
 /** STREAM_PREPARING: advisory retry delay while the slow probe builds the index. */
@@ -82,7 +93,7 @@ export const START_TIMEOUTS_MAX = 2;
 export const KEYFRAME_JOB_MAX_ATTEMPTS = 3;
 /** A text track to burn waits for its ASS extraction; each StartPlayback retry keeps it held this long. */
 export const BURN_EXTRACTION_HOLD_MS = 60_000;
-/** Largest source the software Transcode takes (doc 04 P2). */
+/** Largest source the software Transcode takes (doc 04 P2); above it only the GPU chain (ADR 0010). */
 const TRANSCODE_MAX_WIDTH = 1920;
 const TRANSCODE_MAX_HEIGHT = 1080;
 
@@ -106,6 +117,8 @@ export interface DeliveryDeps {
   trickplaySpawn?: Spawn;
   /** Overrides for tests: the generation timeout and the deferral while a stream is active. */
   trickplayTimings?: { timeoutMs?: number; deferMs?: number };
+  /** Overrides for tests of the hardware Transcode check (ADR 0010 D1): its ffmpeg (default spawn), timers and delays. */
+  hardware?: Partial<Pick<HardwareTranscodeDeps, 'spawn' | 'timers' | 'timeoutMs' | 'delaysMs'>>;
 }
 
 /** A sidecar text track converted for this stream: one conversion, its result or its failure cached. */
@@ -215,6 +228,15 @@ export function createDelivery(deps: DeliveryDeps) {
   const trickplayAbort = new AbortController();
   const quota = new ScratchQuota(config.SCRATCH_MAX_BYTES);
   const scratchRoot = join(config.scratchDir, 'delivery');
+  const hardware = createHardwareTranscode({
+    backend: config.TRANSCODE_HWACCEL,
+    spawn: deps.hardware?.spawn ?? deps.spawn,
+    dir: join(config.scratchDir, 'hwaccel'),
+    log,
+    ...(deps.hardware?.timers ? { timers: deps.hardware.timers } : {}),
+    ...(deps.hardware?.timeoutMs !== undefined ? { timeoutMs: deps.hardware.timeoutMs } : {}),
+    ...(deps.hardware?.delaysMs ? { delaysMs: deps.hardware.delaysMs } : {}),
+  });
   const ttlMs = config.DELIVERY_TOMBSTONE_TTL_S * 1000;
   const gridOptions = {
     targetMs: config.HLS_SEGMENT_TARGET_S * 1000,
@@ -691,14 +713,21 @@ export function createDelivery(deps: DeliveryDeps) {
   }
 
   /**
-   * Software Transcode (doc 04 P2, ADR 0003 D3): a synthetic grid ending with the video stream, IDRs forced on
-   * it, a new encode from Bₖ₋₁ on a seek (its first segment dropped). Admission (MAX_TRANSCODES) is the
-   * Session Manager's (P4).
+   * Transcode (doc 04 P2, ADR 0003 D3, ADR 0010): a synthetic grid ending with the video stream, IDRs forced on
+   * it, a new encode from Bₖ₋₁ on a seek (its first segment dropped), on the pipeline the plan names.
+   * Admission (MAX_TRANSCODES) is the Session Manager's (P4).
    */
   async function startTranscode(plan: TranscodePlan, sessionId: string, absPath: string, trickplay: TrickplayEntry | null): Promise<StreamStartResult> {
     const src = plan.video.source;
-    if (src.width > TRANSCODE_MAX_WIDTH || src.height > TRANSCODE_MAX_HEIGHT) {
+    if (plan.video.pipeline === 'software' && (src.width > TRANSCODE_MAX_WIDTH || src.height > TRANSCODE_MAX_HEIGHT)) {
       return { ok: false, code: 'STREAM_FAILED', failure: indexFailure(plan, `source ${src.width}x${src.height} is above 1080p: no software Transcode (P2)`) };
+    }
+    // The engine never plans it (ADR 0010 D4); refused before burnFor extracts or converts anything. The burn-in
+    // is excluded, not the video: a re-plan keeps the GPU and drops the subtitle.
+    const sel = plan.subtitles.selected;
+    if (plan.video.pipeline !== 'software' && sel?.delivery === 'burned') {
+      const exclusion: PlanExclusion = { dimension: 'subtitle', trackId: sel.trackId, delivery: 'burned', fileId: plan.file.fileId, cause: 'server', error: 'no_output' };
+      return { ok: false, code: 'STREAM_FAILED', failure: planFailure('subtitle', exclusion, `no burn-in on the ${plan.video.pipeline} pipeline`) };
     }
     let durationMs: number | null;
     try {
@@ -747,7 +776,8 @@ export function createDelivery(deps: DeliveryDeps) {
         return transcodeArgs({ plan, absPath, seek, keyframeFile, burn });
       },
       audio: plan.audio,
-      blame: transcodeBlame(plan, burn),
+      blame: gpuAware(plan, transcodeBlame(plan, burn)),
+      gpu: plan.video.pipeline !== 'software',
       ...hlsCommon(),
     });
     const started = await startHls(plan, hls, grid);
@@ -772,6 +802,15 @@ export function createDelivery(deps: DeliveryDeps) {
       media: mediaPlaylist(grid, { independentSegments: true }),
     };
     return register(plan, sessionId, absPath, streamId, hls, playlists, out.mimeType, bitrate, trickplay);
+  }
+
+  /** A device error of a GPU run marks the backend failed (ADR 0010 D1): the re-plan then sees it unavailable. */
+  function gpuAware(plan: TranscodePlan, blame: BlameFn): BlameFn {
+    if (plan.video.pipeline !== 'nvenc') return blame;
+    return (f) => {
+      if (f.kind === 'process_exit' && f.stderrClass === 'hwaccel') hardware.lost(hwaccelLine(f.stderr));
+      return blame(f);
+    };
   }
 
   function register(
@@ -893,6 +932,7 @@ export function createDelivery(deps: DeliveryDeps) {
       const rec = streams.get(ref.streamId);
       if (rec) await stopRecord(rec, reason);
     },
+    hardwareTranscode: () => hardware.status(),
     async status(ref: StreamRef): Promise<StreamStatus | null> {
       prune();
       const rec = streams.get(ref.streamId);
@@ -1118,6 +1158,9 @@ export function createDelivery(deps: DeliveryDeps) {
     keyframeJob,
     trickplayJob,
     initTrickplay,
+    /** Startup: the first check of the hardware Transcode (ADR 0010 D1); never rejects, the caller does not wait. */
+    startHardwareCheck: () => hardware.start(),
+    hardware,
     trickplayCache,
     cache,
     extractor,
@@ -1133,11 +1176,13 @@ export function createDelivery(deps: DeliveryDeps) {
       shuttingDown = true;
       probeAbort.abort();
       trickplayAbort.abort();
+      const hardwareStopped = hardware.stop();
       await Promise.allSettled([...[...streams.values()].map((r) => stopRecord(r, 'shutdown')), ...[...starting].map((s) => s.stop('discard'))]);
       // The other starts end at their next check (aborted probes and conversions return at once): each
       // answers MEDIA_UNAVAILABLE, and none spawns, registers or writes to the scratch after the rm below.
       await Promise.allSettled([...inFlight]);
       await extractor.shutdown();
+      await hardwareStopped;
       await rm(scratchRoot, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
     },
     /** Tests and diagnostics. */

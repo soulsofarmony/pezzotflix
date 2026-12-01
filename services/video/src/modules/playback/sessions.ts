@@ -241,7 +241,20 @@ export function createSessionManager(opts: SessionManagerOptions, deps: SessionM
     }
     if (sessionId) holders.delete(sessionId);
     const transcode = opts.maxTranscodes === 0 ? 'disabled' : holders.size >= opts.maxTranscodes ? 'busy' : 'available';
-    return { transcode, transcodeMaxBitrateBps: opts.transcodeMaxBitrateBps ?? TRANSCODE_MAX_BITRATE_BPS };
+    return { transcode, transcodeMaxBitrateBps: opts.transcodeMaxBitrateBps ?? TRANSCODE_MAX_BITRATE_BPS, ...hardware() };
+  };
+
+  /**
+   * ADR 0010 D8: the GPU backend only while delivery reports it ready; 'probing' and 'failed' count as none, and
+   * only change the wording of the limit (hardwareUnavailable). It uses the same MAX_TRANSCODES slots as the
+   * software Transcode (D5).
+   */
+  const hardware = (): Pick<DecisionConstraints, 'hardwareTranscode' | 'hardwareUnavailable'> => {
+    const hw = ports.streamDelivery.hardwareTranscode();
+    if (hw.backend === 'none') return { hardwareTranscode: null, hardwareUnavailable: null };
+    if (hw.state === 'ready') return { hardwareTranscode: { backend: hw.backend }, hardwareUnavailable: null };
+    if (hw.state === 'probing' || hw.state === 'failed') return { hardwareTranscode: null, hardwareUnavailable: { backend: hw.backend, state: hw.state, reason: hw.reason } };
+    return { hardwareTranscode: null, hardwareUnavailable: null };
   };
 
   /**

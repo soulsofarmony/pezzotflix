@@ -55,8 +55,29 @@ const CLASSES: [StderrClass, RegExp][] = [
   ['demux', /Invalid data found when processing input|EBML|matroska|moov atom not found|Error during demuxing|Truncating packet|demux|Invalid stream specifier|Stream map .* matches no streams/i],
 ];
 
-export function classifyStderr(text: string): StderrClass {
+/**
+ * The GPU device, its driver or its sessions (ADR 0010 D1), class hwaccel: CUDA init and errors, the device or an
+ * NVENC session that cannot be opened, NVENC's device-loss statuses, and an out of memory logged by a CUDA,
+ * NVENC or NVDEC context (the bracketed one, so a file name such as "Barracuda" never matches).
+ */
+export const HWACCEL_STDERR =
+  /cuInit|CUDA_ERROR_|OpenEncodeSessionEx|Device creation failed|No capable devices found|no encode device|device does not exist|invalid encoder device|unsupported device|\[[^\]]*(?<![a-z])(?:cuda|nvenc|nvdec|cuvid|AVHWDeviceContext|AVHWFramesContext)[^\]]*\].*out of memory/i;
+
+/**
+ * NVDEC that cannot set up a decoder for this stream (a profile, size or format of the file), class decode: a
+ * failure of the file's video, not of the device, so the backend stays ready.
+ */
+export const HWDECODE_SETUP_STDERR = /hwaccel initialisation returned error|Failed setup for format cuda|No decoder surfaces/i;
+
+/** gpu: the run used the GPU chain; only then can a line name the device or NVDEC's setup. */
+export function classifyStderr(text: string, opts: { gpu?: boolean } = {}): StderrClass {
   const lines = text.split(/\r?\n/).filter((l) => l.trim());
+  // Checked on every line first: the GPU error comes before the generic line that ends the run ("Error while
+  // opening encoder", "Error initializing filters"), which would otherwise name the encoder or the filter.
+  if (opts.gpu) {
+    if (lines.some((l) => HWACCEL_STDERR.test(l))) return 'hwaccel';
+    if (lines.some((l) => HWDECODE_SETUP_STDERR.test(l))) return 'decode';
+  }
   for (let i = lines.length - 1; i >= 0; i--) {
     for (const [cls, re] of CLASSES) if (re.test(lines[i]!)) return cls;
   }

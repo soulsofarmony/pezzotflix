@@ -1,13 +1,13 @@
-// Software Transcode, sources up to 1080p (doc 04 P2, ADR 0003 D3), pure: the segment grid, the forced
-// keyframes, the ffmpeg command of one run, the bitrate and the blame of a failure. libx264 High 8-bit in
-// fMP4, IDR keyframes forced on a fixed grid of HLS_SEGMENT_TARGET_S from 0, so no keyframe index is needed
+// Transcode (doc 04 P2, ADR 0003 D3, ADR 0010), pure: the segment grid, the forced keyframes, the ffmpeg
+// command of one run (libx264 for sources up to 1080p, the GPU chain above), the bitrate and the blame of a
+// failure. H.264 High 8-bit in fMP4, IDR keyframes forced on a fixed grid of HLS_SEGMENT_TARGET_S from 0, so no keyframe index is needed
 // and every segment starts with an IDR (INDEPENDENT-SEGMENTS). A restart at k is a new encode from the
 // boundary one segment earlier, Bₖ₋₁ (accurate seek), whose first segment is dropped: the encoder, the
 // deinterlacer and the audio encoder are warmed up at Bₖ, so the restart is invisible (no AAC priming at the
 // seam), and with the same keyframe rule its frames and PTS match a run from the start (bytes differ).
 // Arguments are an array, never a shell string (ADR 0001 rule 3).
 import type { HdrFormat } from '../../shared/media-facts.ts';
-import type { PlanExclusion, SuspectDimension, TranscodePlan, VideoSource } from '../../shared/playback-plan.ts';
+import type { PlanExclusion, SuspectDimension, TranscodePlan, VideoSource, VideoTranscode } from '../../shared/playback-plan.ts';
 import type { StderrClass, StreamFailure, StreamFailureKind } from '../../shared/ports.ts';
 import { audioArgs, FMP4_MOVFLAGS, OUTPUT_TS_OFFSET_MS, type RunSeek } from './ffmpeg-args.ts';
 import { buildGrid, type GridOptions, type SegmentGrid } from './grid.ts';
@@ -39,7 +39,11 @@ export function transcodeGrid(durationMs: number, opts: GridOptions): SegmentGri
   return buildGrid({ times, positions: times.map(() => null), durationMs, sizeBytes: 0, dataEndBytes: null }, { ...opts, maxMs: Number.POSITIVE_INFINITY });
 }
 
-/** Floor of transcodeLateMs: the frame rate is the stream's average, and a variable-rate source has longer gaps. */
+/**
+ * Floor of transcodeLateMs: the frame rate is the stream's average, and a variable-rate source has longer gaps.
+ * It is also what covers the GPU chain (ADR 0010 D3): NVENC can place a forced IDR about 2 frames late (83 ms at
+ * 23.976 fps), past the 1.5 intervals (63 ms) the frame rate alone would allow.
+ */
 export const TRANSCODE_LATE_MIN_MS = 250;
 /**
  * Lateness the segmenter accepts for a forced keyframe: it lands on the first frame at or after Bₖ, so up to
@@ -170,6 +174,7 @@ export interface TranscodeRun {
  * passes the others through.
  */
 export function transcodeArgs(r: TranscodeRun): string[] {
+  if (r.plan.video.pipeline === 'nvenc') return nvencTranscodeArgs(r);
   const { plan, absPath, seek, burn } = r;
   const v = plan.video;
   const src = v.source;
@@ -223,7 +228,14 @@ export function transcodeArgs(r: TranscodeRun): string[] {
     // them with Bₖ, and a run from the start and a restart must agree on every frame.
     '-enc_time_base:v', 'filter',
     '-fps_mode:v', 'passthrough',
-    ...(v.toneMap === 'to_sdr' ? ['-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', '-color_range', 'tv'] : []),
+    ...outputTail(plan, startMs),
+  ];
+}
+
+/** BT.709 tags of a tone-mapped output, audio, timestamps and fMP4 on stdout: the same on both pipelines (ADR 0003). */
+function outputTail(plan: TranscodePlan, startMs: number): string[] {
+  return [
+    ...(plan.video.toneMap === 'to_sdr' ? ['-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', '-color_range', 'tv'] : []),
     ...(plan.audio ? audioArgs(plan.audio.action, plan.audio.source, startMs) : []),
     '-copyts',
     '-start_at_zero',
@@ -237,6 +249,77 @@ export function transcodeArgs(r: TranscodeRun): string[] {
     '-f', 'mp4',
     '-movflags', FMP4_MOVFLAGS,
     'pipe:1',
+  ];
+}
+
+// ---------------------------------------------------------------- GPU chain (ADR 0010 D3)
+
+/** CUDA device for the filters, NVDEC decode with the frames left in GPU memory. Input options: before -ss and -i. */
+export const NVENC_HW_INPUT: readonly string[] = ['-init_hw_device', 'cuda=cu:0', '-filter_hw_device', 'cu', '-hwaccel', 'cuda', '-hwaccel_output_format', 'cuda'];
+/**
+ * PQ to SDR BT.709 on the GPU with every option fixed: the defaults of tonemap_cuda depend on the GPU
+ * (tonemap_mode, tradeoff) or apply the Dolby Vision reshaping (apply_dovi). apply_dovi=0 converts the HDR10
+ * base layer, the one a client without DV gets (doc 04 §4.2, ADR 0003 D13).
+ */
+export const NVENC_TONEMAP = 'tonemap_cuda=tonemap=bt2390:tonemap_mode=itp:tradeoff=0:apply_dovi=0:format=nv12:t=bt709:m=bt709:p=bt709:range=tv';
+/** h264_nvenc as measured in the S3 addendum: constant quality under the VBV cap, one pass, no lookahead. */
+export const NVENC_ENCODER: readonly string[] = ['-c:v', 'h264_nvenc', '-preset', 'p5', '-tune', 'hq', '-profile:v', 'high'];
+export const NVENC_RATE_CONTROL: readonly string[] = ['-rc', 'vbr', '-cq', '23', '-b:v', '0'];
+export const NVENC_GOP: readonly string[] = ['-bf', '3', '-b_ref_mode', 'middle', '-rc-lookahead', '0', '-spatial_aq', '1', '-g', '250', '-multipass', 'disabled'];
+
+/**
+ * PQ/BT.2020 on the frames before the tone-map: tonemap_cuda reads the transfer from them and refuses an
+ * unspecified one, as a DV file with an HDR10 base but untagged VUI has (the software path takes it from the facts).
+ * Only the frame properties change; the range is left alone, so no format negotiation is added.
+ */
+export const NVENC_TAG_PQ = 'setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc';
+
+/** The GPU video chain: scale (to the format the tone-mapper takes), then the tone-map for a PQ source. */
+export function nvencVideoFilter(width: number, height: number, toneMap: VideoTranscode['toneMap']): string {
+  return toneMap === 'to_sdr' ? `${NVENC_TAG_PQ},scale_cuda=w=${width}:h=${height}:format=p010le,${NVENC_TONEMAP}` : `scale_cuda=w=${width}:h=${height}:format=nv12`;
+}
+
+/** h264_nvenc with its level and VBV (maxrate and a buffer of VBV_BUFFER_S), from -c:v to -multipass. */
+export function nvencEncoderArgs(width: number, height: number, frameRate: number | null, maxBitrateBps: number): string[] {
+  const bufsize = Math.round(maxBitrateBps * VBV_BUFFER_S);
+  return [
+    ...NVENC_ENCODER,
+    '-level:v', h264Level(width, height, frameRate, maxBitrateBps, bufsize),
+    ...NVENC_RATE_CONTROL,
+    '-maxrate', String(maxBitrateBps),
+    '-bufsize', String(bufsize),
+    ...NVENC_GOP,
+  ];
+}
+
+/**
+ * One run of the GPU chain (ADR 0010 D3): the same grid, forced IDRs, accurate seek from Bⱼ (the stream drops
+ * its first segment), audio, -copyts and fMP4 as the software one. No deinterlacer and no burn-in (D4): the
+ * engine never plans a burn-in above 1080p, so one here is a programming error.
+ */
+function nvencTranscodeArgs(r: TranscodeRun): string[] {
+  const { plan, absPath, seek, burn } = r;
+  if (burn) throw new Error('the nvenc pipeline does not burn subtitles in');
+  const v = plan.video;
+  const src = v.source;
+  const startMs = seek?.keyframeMs ?? 0;
+  return [
+    '-nostdin',
+    '-hide_banner',
+    '-nostats',
+    '-loglevel', 'level+warning',
+    ...NVENC_HW_INPUT,
+    ...(startMs > 0 ? ['-ss', secs(startMs)] : []),
+    '-i', `file:${absPath}`,
+    '-filter_complex', `[0:${src.streamIndex}]${nvencVideoFilter(v.width, v.height, v.toneMap)}[v]`,
+    '-map', '[v]',
+    ...(plan.audio ? ['-map', `0:${plan.audio.source.streamIndex}`] : []),
+    ...nvencEncoderArgs(v.width, v.height, src.frameRate, v.maxBitrateBps),
+    '-/force_key_frames:v', r.keyframeFile,
+    '-forced-idr', '1',
+    '-enc_time_base:v', 'filter',
+    '-fps_mode:v', 'passthrough',
+    ...outputTail(plan, startMs),
   ];
 }
 
@@ -275,11 +358,13 @@ function failingParts(stderr: string): string {
 /**
  * Who a failed Transcode run blames (doc 04 §8), from ffmpeg's error lines. A filter or encoder error from
  * the burn-in (libass, overlay, sub2video) excludes burning that track; one from the audio chain excludes
- * that conversion; anything else stays a stream failure of the video (one retry, then terminal).
+ * that conversion; anything else stays a stream failure of the video (one retry, then terminal). On the GPU
+ * chain a device error (class hwaccel) is the video's too (ADR 0010 D6); delivery also marks the backend failed.
  * Null: the stream's default rule (restart/init mismatch, AAC channel configuration).
  */
 export function transcodeBlame(plan: TranscodePlan, burn: BurnSource | null): BlameFn {
   return ({ kind, stderrClass, stderr }) => {
+    if (kind === 'process_exit' && stderrClass === 'hwaccel' && plan.video.pipeline === 'nvenc') return { class: 'stream', suspect: 'video', exclusion: null };
     if (kind !== 'process_exit' || (stderrClass !== 'filter' && stderrClass !== 'encode')) return null;
     const last = failingParts(stderr);
     if (burn && SUBTITLE_STDERR.test(last)) {

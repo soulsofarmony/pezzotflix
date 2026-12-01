@@ -1,7 +1,7 @@
 // Module 'delivery' (doc 02 §3.11, ADR 0003): Stream Delivery. Provides StreamDeliveryPort, owns the
-// data-plane routes (/video/media/s/{token}/…), the token table, the ffmpeg runs, the scratch and the
-// keyframe index cache and the trickplay sheets (ADR 0009). No DB access, so it can move into video-worker as
-// is (C1).
+// data-plane routes (/video/media/s/{token}/…), the token table, the ffmpeg runs, the scratch, the keyframe
+// index cache, the trickplay sheets (ADR 0009) and the hardware Transcode check (ADR 0010). No DB access, so it
+// can move into video-worker as is (C1).
 import type { ModuleFactory } from '../../app/module.ts';
 import { JOB_TYPES } from '../../shared/job-types.ts';
 import { deliveryHandlers } from './handlers.ts';
@@ -50,6 +50,8 @@ export function deliveryModule(options: DeliveryModuleOptions = {}): ModuleFacto
       start: async () => {
         await delivery.clearScratch();
         await delivery.initTrickplay();
+        // Not awaited: the check of the GPU chain takes seconds and the engine treats 'probing' as unavailable.
+        void delivery.startHardwareCheck();
       },
       stop: () => delivery.shutdown(),
     };

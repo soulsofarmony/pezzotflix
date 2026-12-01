@@ -28,7 +28,7 @@ const video: VideoSource = { streamIndex: 0, codec: 'h264', profile: 'High', wid
 const plan = (v: Partial<VideoSource> = {}): DirectPlayPlan => {
   const st = statSync(join(lib, 'Play', 'Play.mp4'));
   return {
-    planVersion: 1,
+    planVersion: 2,
     mode: 'direct_play',
     protocol: 'progressive',
     file: { fileId: 'play', location: { rootName: 'Film', relPath: 'Play/Play.mp4' }, sizeBytes: st.size, mtimeMs: Math.floor(st.mtimeMs), container: 'mp4', durationMs: DURATION },

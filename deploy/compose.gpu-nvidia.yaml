@@ -1,0 +1,21 @@
+# Pezzotflix — NVIDIA GPU override (ADR 0010 D7): the Transcode of sources above 1080p on the GPU (NVDEC,
+# scale_cuda, tonemap_cuda, NVENC). Only on a host with an NVIDIA GPU and its container runtime (Docker Desktop
+# with WSL2 on Windows, nvidia-container-toolkit on Linux). Run from the repo root, after compose.yaml:
+#   docker compose -f deploy/compose.yaml -f deploy/compose.gpu-nvidia.yaml --env-file .env up -d --build
+# Without this file nothing changes: TRANSCODE_HWACCEL stays none and 4K sources keep Direct Play and Direct
+# Stream only (doc 04 P2). The service checks the GPU chain at startup; GET /video/api/v1/server shows the
+# outcome in features.hardwareTranscode.
+services:
+  video:
+    environment:
+      # Here and not in .env, so the backend lives with the GPU reservation. It wins over the .env value.
+      TRANSCODE_HWACCEL: nvenc
+      # Decode and encode (video), CUDA filters (compute), nvidia-smi (utility).
+      NVIDIA_DRIVER_CAPABILITIES: compute,video,utility
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu, compute, video, utility]

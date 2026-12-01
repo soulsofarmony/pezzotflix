@@ -108,7 +108,16 @@ export const createSystemModule: ModuleFactory = ({ db, config, ports, now, log 
           name: 'Pezzotflix',
           version: VERSION,
           apiVersions: ['v1'],
-          features: { transcode: config.MAX_TRANSCODES > 0, directStream: true },
+          features: {
+            transcode: config.MAX_TRANSCODES > 0,
+            directStream: true,
+            // Delivery's live state (ADR 0010 D8); without the module, the configured backend, never checked.
+            hardwareTranscode: optional(ports, 'streamDelivery')?.hardwareTranscode() ?? {
+              backend: config.TRANSCODE_HWACCEL,
+              state: config.TRANSCODE_HWACCEL === 'none' ? 'off' : 'failed',
+              reason: config.TRANSCODE_HWACCEL === 'none' ? null : 'Stream Delivery non disponibile',
+            },
+          },
           ingest: {
             running: count("SELECT count(*) AS n FROM job WHERE state = 'running'") > 0,
             queued: count("SELECT count(*) AS n FROM job WHERE state = 'queued'"),

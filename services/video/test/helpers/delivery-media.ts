@@ -183,7 +183,7 @@ export function directStreamPlan(
   const audios = facts.streams.filter((s): s is AudioStreamFacts => s.type === 'audio');
   const a = opts.audioIndex === null ? undefined : opts.audioIndex === undefined ? audios[0] : audios.find((s) => s.index === opts.audioIndex);
   return {
-    planVersion: 1,
+    planVersion: 2,
     mode: 'direct_stream',
     protocol: 'hls-fmp4',
     file: fileOf(fileId, facts),
@@ -208,13 +208,14 @@ export function transcodePlan(
     startPositionMs?: number;
     selected?: TranscodePlan['subtitles']['selected'];
     served?: ServedSubtitle[];
+    pipeline?: TranscodePlan['video']['pipeline'];
   } = {},
 ): TranscodePlan {
   const v = videoOf(facts);
   const audios = facts.streams.filter((s): s is AudioStreamFacts => s.type === 'audio');
   const a = opts.audioIndex === null ? undefined : opts.audioIndex === undefined ? audios[0] : audios.find((s) => s.index === opts.audioIndex);
   return {
-    planVersion: 1,
+    planVersion: 2,
     mode: 'transcode',
     protocol: 'hls-fmp4',
     file: fileOf(fileId, facts),
@@ -227,6 +228,7 @@ export function transcodePlan(
       maxBitrateBps: opts.maxBitrateBps ?? 8_000_000,
       toneMap: v.hdr === 'SDR' ? 'none' : 'to_sdr',
       causes: ['codec'],
+      pipeline: opts.pipeline ?? 'software',
     },
     audio: a ? { source: audioSource(a), action: opts.action ?? { kind: 'convert', codec: 'aac', channels: 2, bitrateBps: 192_000, layout: 'stereo' } } : null,
     subtitles: { selected: opts.selected ?? null, served: opts.served ?? [] },
@@ -240,7 +242,7 @@ export function directPlayPlan(fileId: string, facts: MediaFacts): DirectPlayPla
   const v = videoOf(facts);
   const a = facts.streams.find((s): s is AudioStreamFacts => s.type === 'audio');
   return {
-    planVersion: 1,
+    planVersion: 2,
     mode: 'direct_play',
     protocol: 'progressive',
     file: fileOf(fileId, facts),

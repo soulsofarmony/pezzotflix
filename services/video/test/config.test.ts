@@ -87,3 +87,16 @@ describe('MISSING_REMOVE_AFTER_DAYS', () => {
     expect(() => days(v)).toThrow(/MISSING_REMOVE_AFTER_DAYS: a whole number of days/);
   });
 });
+
+describe('TRANSCODE_HWACCEL (ADR 0010 D1)', () => {
+  const hw = (v?: string) => loadConfig({ NODE_ENV: 'test', DATA_DIR: '/nonexistent', ...(v === undefined ? {} : { TRANSCODE_HWACCEL: v }) }).TRANSCODE_HWACCEL;
+
+  it('defaults to none; nvenc is the one backend so far', () => {
+    expect(hw()).toBe('none');
+    expect(hw('nvenc')).toBe('nvenc');
+  });
+
+  it.each(['', 'qsv', 'NVENC', 'cuda'])('refuses %j', (v) => {
+    expect(() => hw(v)).toThrow(/TRANSCODE_HWACCEL/);
+  });
+});

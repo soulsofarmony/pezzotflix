@@ -80,7 +80,7 @@ describe('codec strings from facts (approximate, verified in F1c)', () => {
 
 describe('ffmpeg command of a run (ADR 0003 D4, D11, D13)', () => {
   const plan = (over: Partial<DirectStreamPlan> = {}): DirectStreamPlan => ({
-    planVersion: 1,
+    planVersion: 2,
     mode: 'direct_stream',
     protocol: 'hls-fmp4',
     file: { fileId: 'f', location: { rootName: 'Film', relPath: 'A/A.mkv' }, sizeBytes: 1, mtimeMs: 1, container: 'matroska', durationMs: 1000 },
@@ -184,6 +184,57 @@ describe('stderr', () => {
     ['[matroska @ x] Invalid data found when processing input\n[out#0] Error writing trailer', 'mux'],
   ])('%j → %s', (text, cls) => {
     expect(classifyStderr(text)).toBe(cls);
+  });
+
+  /** Device-level: the backend is lost (ADR 0010 D1). */
+  const DEVICE = [
+    '[AVHWDeviceContext @ x] [error] cu->cuInit(0) failed -> CUDA_ERROR_NO_DEVICE: no CUDA-capable device is detected\n[vist#0:0/hevc @ x] [error] Device creation failed: -542398533.\nError while opening decoder for input stream #0:0',
+    '[h264_nvenc @ x] [error] OpenEncodeSessionEx failed: incompatible client key (21): (no details)\n[vost#0:0/h264_nvenc @ x] [error] Error while opening encoder - maybe incorrect parameters',
+    '[h264_nvenc @ x] [error] OpenEncodeSessionEx failed: out of memory (10): (no details)',
+    '[h264_nvenc @ x] [error] No capable devices found',
+    '[Parsed_tonemap_cuda_1 @ x] [error] cuCtxPushCurrent failed -> CUDA_ERROR_ILLEGAL_ADDRESS: an illegal memory access was encountered',
+    '[AVHWFramesContext @ x] [error] cuMemAlloc failed: out of memory',
+    '[Parsed_scale_cuda_0 @ x] [error] cuMemAlloc failed: out of memory',
+    '[h264_nvenc @ x] [error] EncodePicture failed!: no encode device (1): (no details)\nError submitting video frame to the encoder',
+    '[h264_nvenc @ x] [error] EncodePicture failed!: device does not exist (5): (no details)',
+    '[h264_nvenc @ x] [error] EncodePicture failed!: invalid encoder device (6): (no details)',
+    '[h264_nvenc @ x] [error] EncodePicture failed!: unsupported device (2): (no details)',
+  ];
+  /** NVDEC cannot set up a decoder for this stream: the file's video, the backend stays ready. */
+  const DECODER_SETUP = [
+    '[hevc @ x] [error] hwaccel initialisation returned error.\n[hevc @ x] Failed setup for format cuda: hwaccel initialisation returned error.\nError while opening encoder',
+    '[hevc @ x] [error] No decoder surfaces left',
+    '[hevc @ x] Failed setup for format cuda: hwaccel initialisation returned error.',
+  ];
+
+  it.each(DEVICE)('GPU run, a device error on any line → hwaccel: %j', (text) => {
+    expect(classifyStderr(text, { gpu: true })).toBe('hwaccel');
+  });
+
+  it.each(DECODER_SETUP)('GPU run, a decoder setup error → decode, not hwaccel: %j', (text) => {
+    expect(classifyStderr(text, { gpu: true })).toBe('decode');
+  });
+
+  it('a device line wins over a decoder setup one', () => {
+    expect(classifyStderr(`${DECODER_SETUP[0]}\n${DEVICE[0]}`, { gpu: true })).toBe('hwaccel');
+  });
+
+  it.each([...DEVICE, ...DECODER_SETUP])('a software run never yields the device class: %j', (text) => {
+    expect(classifyStderr(text)).not.toBe('hwaccel');
+    expect(classifyStderr(text, { gpu: false })).not.toBe('hwaccel');
+  });
+
+  it.each([
+    // A filter missing from this ffmpeg build, a host out of memory.
+    ["[AVFilterGraph @ x] [error] No such filter: 'tonemap_cuda'", 'filter'],
+    ['[libx264 @ x] [error] malloc of size 4194304 failed: out of memory\nError while opening encoder', 'encode'],
+    // A CUDA warning that is not fatal, the run then failing on the demuxer: the demuxer is the cause.
+    ['[AVHWDeviceContext @ x] [warning] Using CUDA without a primary context\n[matroska,webm @ x] [error] Invalid data found when processing input', 'demux'],
+    // A file name with "cuda" in it is not a CUDA context, out of memory or not.
+    ['[in#0 @ x] [error] Error opening input file /media/Barracuda (1966).mkv: out of memory', 'unknown'],
+    ['[matroska,webm @ x] [error] /media/Barracuda.mkv: Invalid data found when processing input', 'demux'],
+  ])('GPU run, not the device: %j → %s', (text, cls) => {
+    expect(classifyStderr(text, { gpu: true })).toBe(cls);
   });
 
   it('keeps a bounded tail', () => {

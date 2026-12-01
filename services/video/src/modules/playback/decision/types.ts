@@ -45,6 +45,17 @@ export interface DecisionConstraints {
   transcode: 'available' | 'disabled' | 'busy';
   /** VBV max rate of a 1920×1080 Transcode; smaller outputs get a proportional share. */
   transcodeMaxBitrateBps: number;
+  /**
+   * The hardware backend that transcodes sources above 1080p (ADR 0010 D8): set only while delivery reports
+   * it ready; null otherwise ('probing' and 'failed' included), and those sources keep the P2 limit.
+   */
+  hardwareTranscode: { backend: 'nvenc' } | null;
+  /**
+   * Diagnostic only, never a gate: a backend is configured but not ready (checking, or failed with its reason).
+   * It changes the wording of the limit above 1080p, which is temporary then, not P2. Null when the backend is
+   * none or ready.
+   */
+  hardwareUnavailable: { backend: 'nvenc'; state: 'probing' | 'failed'; reason: string | null } | null;
 }
 
 export interface DecideInput {

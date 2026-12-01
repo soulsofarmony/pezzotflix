@@ -7,6 +7,7 @@ Principi: media storage montato **read-only**; database, cache e artwork su volu
 | File | Cosa |
 |---|---|
 | `compose.yaml` | i due servizi: `gateway` (unica porta pubblicata) e `video` (solo dietro il gateway) |
+| `compose.gpu-nvidia.yaml` | override facoltativo: la GPU NVIDIA al Video Service, per transcodificare i 4K ([GPU NVIDIA](#gpu-nvidia-transcodifica-dei-4k)) |
 | `gateway.Dockerfile` | immagine del gateway: build del web client, poi Caddy con la build in `/srv/web` |
 | `Caddyfile` | web client (SPA) e proxy di `/video/*` verso il Video Service, con health check attivo |
 | `video.Dockerfile` | immagine del Video Service: Node 26 e jellyfin-ffmpeg 8.1.3 |
@@ -28,6 +29,7 @@ Serve Docker con Compose v2 (su Windows Docker Desktop con WSL2). Tutti i comand
    - `MEDIA_GID`: solo su un host Linux o un NAS, il gruppo che può leggere `MEDIA_DIR` (vedi [Utente e permessi](#utente-e-permessi)).
    - `PZF_HOSTS`: facoltativo, i nomi con cui apri l'app oltre all'indirizzo IP (vedi [Indirizzi accettati](#indirizzi-accettati)).
    - `MISSING_REMOVE_AFTER_DAYS`: facoltativo, default 30. Dopo quanti giorni un file sparito da una libreria online esce dal catalogo; `0` spegne la rimozione automatica. I file mancanti si vedono, e si dimenticano a mano, in **Gestione → File mancanti**. Niente viene cancellato: se il file torna, torna con il suo titolo e i suoi progressi. **Un disco per radice:** la protezione contro i dischi smontati guarda la radice intera (vuota, irraggiungibile, o più di metà dei file spariti); un secondo disco montato in una sottocartella di una radice non viene riconosciuto, e dopo il periodo di grazia i suoi file uscirebbero dal catalogo. Mettete ogni disco nella sua radice in `LIBRARY_ROOTS`.
+   - `TRANSCODE_HWACCEL`: **non** va nel `.env`. Lo imposta a `nvenc` il file `compose.gpu-nvidia.yaml`, insieme alla GPU (vedi [GPU NVIDIA](#gpu-nvidia-transcodifica-dei-4k)). Senza quel file vale `none`.
    - `TRICKPLAY_ENABLED`: facoltativo, default `true`. Le anteprime sulla barra di seek ([ADR 0009](../docs/adr/0009-trickplay-anteprime-seek.md)) si generano da sole in background, un film alla volta e mai durante una visione, nella cache `/data/cache/delivery/trickplay` (circa 5–15 MB a film). `false` le spegne su un server debole: niente generazione e niente anteprime nelle sessioni; i lavori già in coda aspettano che si riaccendano.
 2. Build e avvio:
 
@@ -112,6 +114,22 @@ Ogni porta va bene. Con qualunque altro nome risponde `421`. Così una pagina we
 - **Log senza token.** Le URL dei media contengono il token della sessione (`/video/media/s/<token>/…`). Quando una risposta si interrompe (succede a ogni seek in Direct Play) o il Video Service non risponde, Caddy scrive la richiesta nel log: il token viene sostituito con `***`, anche nell'header `Referer`, e gli header `Authorization` e `Cookie` non vengono scritti.
 - **Health check.** Il gateway prova `/video/healthz` ogni 10 secondi, con 5 secondi di timeout. Dichiara giù il Video Service dopo 3 prove fallite di fila, non per una sola risposta lenta.
 - **Asset del web client.** I file in `/assets/` hanno un nome che cambia a ogni build e restano in cache per un anno. Un asset che non esiste risponde `404`, mai con `index.html`: una scheda rimasta aperta su una build vecchia non mette in cache una pagina HTML al posto di un file JavaScript.
+
+### GPU NVIDIA: transcodifica dei 4K
+
+Senza GPU un film oltre 1080p si vede solo in riproduzione diretta o in stream diretto: un client che non decodifica la sorgente (per esempio un browser senza HEVC 10 bit) riceve «Nessuna modalità di riproduzione possibile». Con una GPU NVIDIA il Video Service lo transcodifica sulla GPU in H.264 1080p SDR ([ADR 0010](../docs/adr/0010-transcode-accelerazione-hardware.md)).
+
+- **Requisiti:** una GPU NVIDIA con un driver recente sull'host; su Windows Docker Desktop con WSL2 (la GPU arriva da sola nei container), su Linux il pacchetto `nvidia-container-toolkit`.
+- **Avvio:** gli stessi comandi, con il secondo file dopo il primo:
+
+  ```sh
+  docker compose -f deploy/compose.yaml -f deploy/compose.gpu-nvidia.yaml --env-file .env up -d --build
+  ```
+
+  Da qui in poi **ogni** comando (`ps`, `logs`, `up -d`, `down`) va dato con entrambi i `-f`: un `up -d` con il solo `compose.yaml` ricrea il Video Service senza GPU. Non si usa `COMPOSE_FILE`, perché il separatore fra i file cambia fra Windows e Linux.
+- **Verifica:** alla partenza il servizio prova l'intera catena sulla GPU (qualche secondo, senza bloccare l'avvio). L'esito è in `GET /video/api/v1/server`, campo `features.hardwareTranscode`: `state` vale `ready` se funziona, `failed` con il motivo in `reason` se no; `probing` mentre prova. Con `failed` il servizio riprova da solo dopo 1, 5 e 15 minuti, poi ogni 15. Si vede anche nei log (`hardware transcode ready` / `hardware transcode unavailable`).
+- **Una transcodifica alla volta**, come quella software (`MAX_TRANSCODES`, default 1). Il PC che fa da server usa la stessa GPU per lo schermo e per le altre app: se un'app occupa tutte le sessioni dell'encoder NVIDIA, la transcodifica fallisce e il servizio segna la GPU come non disponibile finché la prova successiva non riesce.
+- **Senza GPU** si usa solo `compose.yaml`, come prima: niente cambia.
 
 ### Uno stack di prova accanto a quello principale
 

@@ -69,6 +69,8 @@ export interface HlsStreamOptions {
   lateMs?: number;
   /** Who a failure blames, before the default rules (Transcode: burn-in, audio chain or video). */
   blame?: BlameFn;
+  /** The runs use the GPU chain (ADR 0010): stderr may then name the device (class hwaccel). */
+  gpu?: boolean;
   /** ffmpeg arguments for a run that seeks (or from the start of the file: null). */
   argsFor: (seek: RunSeek | null) => string[];
   audio: PlanAudio | null;
@@ -619,7 +621,7 @@ export class HlsStream {
     at: { segment: number | null; exitCode?: number | null; signal?: string | null },
   ): StreamFailure {
     const stderrText = run?.stderr.text() ?? '';
-    const stderrClass = run ? classifyStderr(stderrText) : null;
+    const stderrClass = run ? classifyStderr(stderrText, { gpu: this.opts.gpu === true }) : null;
     let cls: StreamFailure['class'] = 'stream';
     let suspect: SuspectDimension = 'unknown';
     let exclusion: PlanExclusion | null = null;

@@ -812,6 +812,14 @@ export interface components {
             features: {
                 transcode: boolean;
                 directStream: boolean;
+                /** @description Hardware-accelerated Transcode of sources above 1080p (ADR 0010), for diagnostics. backend is the configured one (TRANSCODE_HWACCEL); state is off for backend none, probing while the startup or periodic check runs, ready when the whole GPU chain works, failed otherwise. Only ready lets a source above 1080p be transcoded. reason says why the check or a run failed, else null. Always sent by this server; the enums are open. */
+                hardwareTranscode?: {
+                    /** @enum {string} */
+                    backend: "none" | "nvenc";
+                    /** @enum {string} */
+                    state: "off" | "probing" | "ready" | "failed";
+                    reason: string | null;
+                };
             };
             ingest: {
                 running: boolean;

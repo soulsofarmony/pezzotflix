@@ -56,7 +56,7 @@ const fileOf = (relPath: string, rootName = 'Film', container = 'matroska') => {
 };
 
 const playPlan = (over: Partial<DirectPlayPlan['file']> = {}): DirectPlayPlan => ({
-  planVersion: 1,
+  planVersion: 2,
   mode: 'direct_play',
   protocol: 'progressive',
   file: { ...fileOf('Play/Play.mp4', 'Film', 'mp4'), ...over },
@@ -74,7 +74,7 @@ const SERVED: ServedSubtitle[] = [
 ];
 
 const streamPlan = (relPath: string, over: Partial<DirectStreamPlan> = {}): DirectStreamPlan => ({
-  planVersion: 1,
+  planVersion: 2,
   mode: 'direct_stream',
   protocol: 'hls-fmp4',
   file: fileOf(relPath),
@@ -195,7 +195,7 @@ describe('Direct Play (progressive)', () => {
 
   it('rejects another plan version', async () => {
     await open();
-    await expect(h.delivery.port.start({ ...playPlan(), planVersion: 2 } as unknown as PlaybackPlan, 'sess')).rejects.toThrow(/plan version/);
+    await expect(h.delivery.port.start({ ...playPlan(), planVersion: 1 } as unknown as PlaybackPlan, 'sess')).rejects.toThrow(/plan version/);
   });
 });
 

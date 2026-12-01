@@ -9,6 +9,7 @@ import type { Ports } from '../src/app/module.ts';
 import { buildServer, createLogger } from '../src/app/server.ts';
 import { closeDb, openDb } from '../src/db/index.ts';
 import { createSystemModule } from '../src/modules/system/index.ts';
+import type { HardwareTranscodeStatus, StreamDeliveryPort } from '../src/shared/ports.ts';
 import { harness, type Harness } from './helpers/app-harness.ts';
 
 let h: Harness | null = null;
@@ -43,8 +44,31 @@ describe('health and server info', () => {
     try {
       const config = loadConfig({ NODE_ENV: 'test', DATA_DIR: '/nonexistent', LIBRARY_ROOTS: '[]', MAX_TRANSCODES: max });
       const system = createSystemModule({ config, db, log: pino({ level: 'silent' }), ports: noPorts, now: () => 0 });
-      const info = (await system.handlers!.getServerInfo!({} as never, {} as never)) as { features: { transcode: boolean; directStream: boolean } };
-      expect(info.features).toEqual({ transcode, directStream: true });
+      const info = (await system.handlers!.getServerInfo!({} as never, {} as never)) as { features: Record<string, unknown> };
+      expect(info.features).toEqual({ transcode, directStream: true, hardwareTranscode: { backend: 'none', state: 'off', reason: null } });
+    } finally {
+      closeDb(db);
+    }
+  });
+
+  it('features.hardwareTranscode is delivery\'s live state, valid against the contract (ADR 0010 D8)', async () => {
+    let state: HardwareTranscodeStatus = { backend: 'nvenc', state: 'probing', reason: null };
+    const delivery = { hardwareTranscode: () => state } as unknown as StreamDeliveryPort;
+    h = await harness({ extra: [createSystemModule, () => ({ name: 'delivery', provides: { streamDelivery: delivery } })], env: { TRANSCODE_HWACCEL: 'nvenc' } });
+    expect((await h.call('getServerInfo', 'GET', '/video/api/v1/server')).body.features.hardwareTranscode).toEqual({ backend: 'nvenc', state: 'probing', reason: null });
+    state = { backend: 'nvenc', state: 'failed', reason: 'Verifica NVENC non riuscita: nessuna risposta entro 30 s' };
+    expect((await h.call('getServerInfo', 'GET', '/video/api/v1/server')).body.features.hardwareTranscode).toEqual(state);
+    state = { backend: 'nvenc', state: 'ready', reason: null };
+    expect((await h.call('getServerInfo', 'GET', '/video/api/v1/server')).body.features).toEqual({ transcode: true, directStream: true, hardwareTranscode: state });
+  });
+
+  it('without Stream Delivery a configured backend is reported failed, never ready', async () => {
+    const db = await openDb({ path: ':memory:' });
+    try {
+      const config = loadConfig({ NODE_ENV: 'test', DATA_DIR: '/nonexistent', LIBRARY_ROOTS: '[]', TRANSCODE_HWACCEL: 'nvenc' });
+      const system = createSystemModule({ config, db, log: pino({ level: 'silent' }), ports: noPorts, now: () => 0 });
+      const info = (await system.handlers!.getServerInfo!({} as never, {} as never)) as { features: Record<string, unknown> };
+      expect(info.features.hardwareTranscode).toEqual({ backend: 'nvenc', state: 'failed', reason: 'Stream Delivery non disponibile' });
     } finally {
       closeDb(db);
     }

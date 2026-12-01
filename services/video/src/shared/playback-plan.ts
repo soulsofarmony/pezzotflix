@@ -9,7 +9,7 @@ import type { HdrFormat, MediaLocation } from './media-facts.ts';
 type Schemas = components['schemas'];
 
 /** Bump when the plan shape changes incompatibly; a worker rejects plans of another version. */
-export const PLAN_VERSION = 1;
+export const PLAN_VERSION = 2; // 2: VideoTranscode.pipeline (ADR 0010 D8)
 
 /** doc 04 §2; contract DeliveryMode. */
 export type DeliveryMode = Schemas['DeliveryMode'];
@@ -74,7 +74,7 @@ export interface VideoSource {
  * - keep_rpu: P8.1 copied as is and served as HDR10 with hvc1 (S2);
  * - remove_dovi: P7, -bsf:v hevc_metadata=remove_dovi=1, then hvc1. Provisional until H11 is
  *   measured; the plan must carry a 'dv_p7_remove_dovi' reason.
- * Never -strict unofficial, never a DV box. P5 cannot be copied: it needs a Transcode (≤ 1080p, P2).
+ * Never -strict unofficial, never a DV box. P5 cannot be copied, nor converted by any Transcode yet (ADR 0010 D4).
  */
 export type DolbyVisionHandling = 'none' | 'keep_rpu' | 'remove_dovi';
 
@@ -97,7 +97,9 @@ export interface VideoCopy {
 export type TranscodeCause = 'codec' | 'resolution' | 'bitrate' | 'hdr_tonemap' | 'dv_p5' | 'burn_in' | 'excluded'; // excluded: lighter modes excluded by failures (doc 04 §8)
 
 /**
- * Software Transcode, sources up to 1080p only (P2), at most MAX_TRANSCODES at once (P4).
+ * Transcode, at most MAX_TRANSCODES at once (P4), on one of two pipelines (ADR 0010 D2, D8):
+ * - software: libx264, sources up to 1080p (P2), with deinterlacing and burn-in;
+ * - nvenc: the GPU chain, sources above 1080p only, when the hardware backend is ready; never a burn-in.
  * Output H.264 High 8-bit in fMP4; IDR keyframes forced on the segment grid (ADR 0003 D3), so
  * segment boundaries need no keyframe index. Encoder preset and rate control are delivery's.
  */
@@ -113,7 +115,12 @@ export interface VideoTranscode {
   /** HDR10/HLG to SDR (doc 04 §4.2): 'to_sdr' for every HDR source (8-bit H.264 output), 'none' for SDR sources. */
   toneMap: 'none' | 'to_sdr';
   causes: TranscodeCause[];
+  /** Chosen by the engine; delivery runs it and never decides again (ADR 0010 D8). */
+  pipeline: TranscodePipeline;
 }
+
+/** ADR 0010: 'nvenc' only for a source above 1080p with the backend ready. */
+export type TranscodePipeline = 'software' | 'nvenc';
 
 // ---------------------------------------------------------------- audio
 
@@ -185,7 +192,7 @@ export interface SelectedSubtitle<D extends SubtitleDelivery> {
   trackId: string;
   source: SubtitleSource;
   codec: string;
-  /** embedded: rendered by the client from the file (Direct Play only); burned: Transcode only, never 4K (P2). */
+  /** embedded: rendered by the client from the file (Direct Play only); burned: Transcode only, never above 1080p (ADR 0010 D4). */
   delivery: D;
 }
 
@@ -231,7 +238,8 @@ export type ReasonCode =
   | 'subtitle_sidecar'
   | 'subtitle_burn_in'
   | 'subtitle_dropped' // no next treatment (e.g. burn-in on 4K): playback goes on without the track (doc 04 §8)
-  | 'transcode_limited' // P2 deviation: a 4K source that would need a Transcode
+  | 'transcode_limited' // P2 deviation: a source above 1080p without a ready hardware backend, or a format the GPU chain does not take (ADR 0010 D4)
+  | 'transcode_hardware' // the Transcode runs on the GPU (ADR 0010 D8)
   | 'transcode_disabled' // MAX_TRANSCODES = 0 or the transcode slot is taken (P4)
   | 'format_excluded' // a format excluded by an earlier failure of this session (doc 04 §8)
   | 'replanned_after_failure'
@@ -306,7 +314,7 @@ export interface TranscodePlan extends PlanBase {
   mode: 'transcode';
   protocol: 'hls-fmp4';
   video: VideoTranscode;
-  /** burned: the selected track is burned into the video; never for a source above 1080p (P2). */
+  /** burned: the selected track is burned into the video; never for a source above 1080p (ADR 0010 D4). */
   subtitles: PlanSubtitles<'sidecar' | 'client_render' | 'burned'>;
 }
 

@@ -195,6 +195,99 @@ describe('limits (doc 04 §7, P4)', () => {
   });
 });
 
+describe('hardware Transcode from the delivery port (ADR 0010 D5, D8)', () => {
+  /** A browser without HEVC: the UHD file needs a video Transcode. */
+  const noHevc = () => ({ ...chrome(), video: chrome().video.filter((v) => v.codec !== 'hevc') });
+  const startUhd = (token = 't1') => start({ itemId: ITEM, capabilities: noHevc() }, token);
+
+  it('ready: the UHD file is transcoded on the GPU', async () => {
+    h.delivery.hardware = { backend: 'nvenc', state: 'ready', reason: null };
+    const r = await startUhd();
+    expect(r.status).toBe(201);
+    expect(r.body.mode).toBe('transcode');
+    expect(r.body.reasons).toContain('Transcodifica su GPU (NVENC): 3840×2160 HDR10 → 1920×1080 SDR');
+    const started = h.delivery.calls.find((c) => c.op === 'start');
+    expect(started?.op === 'start' && started.plan.video).toMatchObject({ kind: 'transcode', pipeline: 'nvenc' });
+  });
+
+  it.each([
+    ['probing', { backend: 'nvenc', state: 'probing', reason: null }, 'Sorgente 3840×2160 oltre 1080p: transcodifica su GPU (NVENC) momentaneamente non disponibile (verifica in corso)'],
+    [
+      'failed',
+      { backend: 'nvenc', state: 'failed', reason: 'Verifica NVENC non riuscita: CUDA_ERROR_NO_DEVICE' },
+      'Sorgente 3840×2160 oltre 1080p: transcodifica su GPU (NVENC) momentaneamente non disponibile (Verifica NVENC non riuscita: CUDA_ERROR_NO_DEVICE)',
+    ],
+    ['off', { backend: 'none', state: 'off', reason: null }, 'Sorgente 3840×2160 oltre 1080p: servirebbe una transcodifica, non disponibile a questa risoluzione (P2)'],
+  ] as const)('%s counts as unavailable: 422, the limit names the state (P2 only without a backend)', async (_state, hw, message) => {
+    h.delivery.hardware = { ...hw };
+    const r = await startUhd();
+    expect(r.status).toBe(422);
+    expect(r.body.detail).toContain(message);
+    expect(r.headers['retry-after']).toBeUndefined();
+    expect(h.delivery.calls).toEqual([]);
+  });
+
+  /** The GPU run fails with a device error: delivery reports STREAM_FAILED and, as gpuAware does, the backend failed. */
+  const gpuLostOnStart = () => {
+    const real = h.delivery.start.bind(h.delivery);
+    h.delivery.start = async (plan, sessionId) => {
+      if (plan.mode === 'transcode' && plan.video.pipeline === 'nvenc') {
+        h.delivery.calls.push({ op: 'start', plan: structuredClone(plan), sessionId });
+        h.delivery.hardware = { backend: 'nvenc', state: 'failed', reason: 'Errore della GPU durante una transcodifica: CUDA_ERROR_LAUNCH_FAILED' };
+        return { ok: false, code: 'STREAM_FAILED', failure: failure({ suspect: 'video', exclusion: null, stderrClass: 'hwaccel', terminal: true }) };
+      }
+      return real(plan, sessionId);
+    };
+  };
+  const pipelines = () => h.delivery.starts().map((p) => (p.mode === 'transcode' ? p.video.pipeline : p.mode));
+
+  it('a GPU run that fails with a device error: one start, re-planned, then 422 with the exclusion; never a second GPU plan', async () => {
+    h.delivery.hardware = { backend: 'nvenc', state: 'ready', reason: null };
+    gpuLostOnStart();
+    const r = await startUhd();
+    expect(r.status).toBe(422);
+    expect(r.body.code).toBe('NO_COMPATIBLE_PLAN');
+    expect(pipelines()).toEqual(['nvenc']);
+    expect(r.body.detail).toContain('Riproduzione ripianificata dopo un errore: 1 formato escluso'); // replanned_after_failure
+    expect(r.body.detail).toContain('Modalità Transcodifica esclusa per questo file dopo un errore di riproduzione (video, process_exit)'); // format_excluded
+    expect(r.body.detail).toContain('transcodifica su GPU (NVENC) momentaneamente non disponibile');
+  });
+
+  it('the same failure with a 1080p version: the re-plan falls back to it on the software pipeline, same sessionId', async () => {
+    // 1080p VC-1 with stereo AAC: a software Transcode, lower quality than the 4K one (5.1), so the GPU goes first.
+    h.catalog.items.set(ITEM, { ...uhd(), files: [uhd().files[0]!, file(F2, facts([sdr1080({ codec: 'vc1' }), aac(1, 'ita')]))] });
+    h.delivery.hardware = { backend: 'nvenc', state: 'ready', reason: null };
+    gpuLostOnStart();
+    const r = await startUhd();
+    expect(r.status).toBe(201);
+    expect(r.body).toMatchObject({ sessionId: S1, fileId: F2, mode: 'transcode' });
+    expect(pipelines()).toEqual(['nvenc', 'software']);
+    expect(h.delivery.calls.filter((c) => c.op === 'start').map((c) => c.op === 'start' && c.sessionId)).toEqual([S1, S1]);
+    expect(r.body.reasons[0]).toBe('Riproduzione ripianificata dopo un errore: 1 formato escluso');
+  });
+
+  it('the state is read at every decision: a backend lost after a start is seen by the next one', async () => {
+    h.delivery.hardware = { backend: 'nvenc', state: 'ready', reason: null };
+    const a = await startUhd();
+    expect(a.body.mode).toBe('transcode');
+    expect((await h.call('terminateSession', 'DELETE', `${SESSIONS}/${a.body.sessionId}`)).status).toBe(204);
+    h.delivery.hardware = { backend: 'nvenc', state: 'failed', reason: 'Errore della GPU durante una transcodifica: CUDA_ERROR_LAUNCH_FAILED' };
+    expect((await startUhd()).status).toBe(422);
+  });
+
+  it('the GPU Transcode takes one of the MAX_TRANSCODES slots, like the software one', async () => {
+    await h.close();
+    h = await playbackHarness({ env: { MAX_SESSIONS: '2', MAX_TRANSCODES: '1' } });
+    h.catalog.items.set(ITEM, uhd());
+    h.catalog.items.set(ITEM_HD, hd({ files: [file(F2, facts([sdr1080({ codec: 'vc1' }), aac(1, 'ita')]))] }));
+    h.delivery.hardware = { backend: 'nvenc', state: 'ready', reason: null };
+    expect((await startUhd()).body.mode).toBe('transcode');
+    const second = await start({ itemId: ITEM_HD }, 't2');
+    expect(second.status).toBe(422);
+    expect(second.body.detail).toContain('tutti i posti di transcodifica sono occupati');
+  });
+});
+
 describe('delivery outcomes at start (ADR 0003 D7, D8)', () => {
   it('STREAM_FAILED with a format exclusion: re-planned server-side, same sessionId, reason in the session', async () => {
     h.delivery.next.push({

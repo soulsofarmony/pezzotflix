@@ -35,6 +35,8 @@ export interface HarnessOptions {
   /** Trickplay generation; default the stream spawn. */
   trickplaySpawn?: DeliveryDeps['spawn'];
   trickplayTimings?: DeliveryDeps['trickplayTimings'];
+  /** The hardware Transcode check (ADR 0010): its ffmpeg, timers and delays. */
+  hardware?: DeliveryDeps['hardware'];
 }
 
 export async function harness(roots: { name: string; path: string }[], opts: HarnessOptions = {}): Promise<Harness> {
@@ -69,6 +71,7 @@ export async function harness(roots: { name: string; path: string }[], opts: Har
     ...(opts.convertSidecar ? { convertSidecar: opts.convertSidecar } : {}),
     ...(opts.trickplaySpawn ? { trickplaySpawn: opts.trickplaySpawn } : {}),
     ...(opts.trickplayTimings ? { trickplayTimings: opts.trickplayTimings } : {}),
+    ...(opts.hardware ? { hardware: opts.hardware } : {}),
   });
   await delivery.clearScratch();
   const app = await buildServer({ logger: false, profileTokens: { verify: () => null }, handlers: deliveryHandlers(delivery, config, Date.now) });
