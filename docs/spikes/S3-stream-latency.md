@@ -143,6 +143,52 @@ Script: `spikes/s3-stream-latency/h10_docker.sh`. Immagine `lscr.io/linuxserver/
 - ✅ **Confermata per CUDA e NVENC** (con ffmpeg 8.x) e per il tone-mapping CUDA, a 4,4× il tempo reale per un film 24p.
 - ❌ **Smentita per Vulkan/libplacebo e OpenCL** su WSL2.
 
+### H10 — Addendum (2026-12-01): transcode 4K → 1080p SDR su GPU con le opzioni dell'ADR 0010
+
+- **Ambiente:**
+  - PC fisso: Ryzen 5 3600X, 24 GB, WSL 3.0.5 limitato a 12 GB, Docker Desktop 4.99;
+  - RTX 3060 Ti con driver **610.88**;
+  - immagine `pezzotflix/video` con jellyfin-ffmpeg **8.1.3**, `NVIDIA_DRIVER_CAPABILITIES=compute,video,utility`;
+  - container già avviato, quindi l'avvio del container non è compreso nei tempi.
+- **Harness:** [spikes/s3-stream-latency/h10-addendum](../../spikes/s3-stream-latency/h10-addendum/). Le sorgenti sono file della libreria vera, montata in sola lettura.
+- **Pipeline GPU:** `-hwaccel cuda -hwaccel_output_format cuda`, seek accurato, poi:
+  - `scale_cuda=w=1920:h=1080:format=p010le`;
+  - `tonemap_cuda=tonemap=bt2390:tonemap_mode=itp:tradeoff=0:apply_dovi=0:format=nv12:t=bt709:m=bt709:p=bt709:range=tv`. Per l'SDR c'è solo `scale_cuda` a `nv12`.
+  - `h264_nvenc -preset p5 -tune hq -profile:v high -level:v 4.1 -rc vbr -cq 23 -b:v 0 -maxrate 12M -bufsize 24M -bf 3 -b_ref_mode middle -rc-lookahead 0 -spatial_aq 1 -g 250 -multipass disabled`;
+  - `-force_key_frames` ogni 4 s con `-forced-idr 1`, `-enc_time_base:v filter`, `-fps_mode:v passthrough`, tag BT.709;
+  - `-copyts`, offset 10 s, fMP4 come ADR 0003.
+- **Pipeline B'** (solo CPU): decodifica software, `scale` a 1080p, zscale/`tonemap=hable` come il transcode software di oggi, libx264 veryfast CRF 21.
+
+| Prova | Sorgente | Durata | Orologio | Velocità | Primo frammento |
+|---|---|---|---|---|---|
+| h10_ref | 2001 (HEVC Main 10 HDR10, 21 GB), da 0 | 48 s | 14,4 s | 3,3× | 9,9 s (*) |
+| h10_rs | 2001, ripartenza da 20 s | 28 s | 4,0 s | 7,1× | 1,4 s |
+| h10_mid | 2001, da 3600 s | 60 s | 7,8 s | 7,7× | 1,4 s |
+| dv7_ref | Requiem (remux HDR10 + DV P7, ~100 Mb/s), da 0 | 48 s | 6,8 s | 7,1× | 1,2 s |
+| dv7_rs | Requiem, ripartenza da 20 s | 28 s | 4,2 s | 6,7× | 1,3 s |
+| dv7_mid | Requiem, da 1800 s | 60 s | 8,8 s | 6,8× | 1,4 s |
+| dv8 | Dune (DV P8.1), da 1200 s | 30 s | 3,9 s | 7,7× | 1,1 s |
+| av1 | Interstellar (AV1 Main 10 HDR10), da 1200 s | 30 s | 4,2 s | 7,2× | 1,3 s |
+| sdr10 | 8½ (4K SDR 10 bit), da 1200 s | 30 s | 4,3 s | 6,9× | 1,2 s |
+| cpu_b | B' su 2001, da 3600 s | 30 s | 26,5 s | **1,13×** | 6,7 s |
+
+(*) È la prima esecuzione della serie, a freddo: file non in cache e primo contesto CUDA del container. Le esecuzioni successive stanno fra 1,1 e 1,4 s.
+
+- **Ripartenze** (2001 e Requiem), confronto fra l'esecuzione da 0 e la ripartenza da 20 s sui segmenti da 24 a 44 s:
+  - init SHA-256 identico (`14f8af43…` per 2001, `cab06bbd…` per Requiem);
+  - 479 pacchetti video su 479 con gli stessi PTS;
+  - keyframe agli stessi istanti: 24,108 / 28,112 / 32,116 / 36,120 / 40,124 s. Sono circa 2,6 fotogrammi dopo il confine a 23,976 fps, non «il primo fotogramma dopo Bₖ»: circa 84 ms costanti più lo scarto della griglia dei fotogrammi, sotto i 125 ms. Il limite di `transcodeLateMs` è 250 ms, e da 0 e dalla ripartenza il ritardo è lo stesso.
+- **Uscita:**
+  - H.264 High livello 4.1, 1920×1080, yuv420p, BT.709;
+  - nell'init c'è `colr` ma nessun `clli`, `mdcv` o `dvcC`;
+  - picco per segmento di 4 s pari a 10,0 Mb/s (2001) e 10,2 Mb/s (Requiem), media 7,3 e 9,0 Mb/s, con tetto 12 Mb/s.
+- **Default di `tonemap_cuda`:**
+  - `apply_dovi=true`: una misura precedente su Requiem senza l'opzione girava sul percorso del reshaping DV;
+  - `tonemap_mode=auto` e `tradeoff=auto` dipendono dalla GPU;
+  - nell'ADR 0010 sono tutti fissati.
+
+**Esito:** H10 resta ✅. Con le opzioni fissate la catena GPU regge circa 7× il tempo reale su HEVC HDR10, DV P7/P8 e AV1, con il primo frammento in 1,1–1,4 s e ripartenze deterministiche come il software. B' (solo CPU con la riduzione prima del tone-mapping) arriva appena al tempo reale e non è un ripiego valido.
+
 ## Conclusioni e raccomandazioni
 
 1. ✅ **Direct Stream:** avvio sotto il secondo, seek indipendente dalla posizione, costo trascurabile. È la modalità di default per il browser.
