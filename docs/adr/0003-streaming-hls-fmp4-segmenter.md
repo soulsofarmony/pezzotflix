@@ -297,7 +297,7 @@
   - **una sola estrazione di sottotitoli alla volta:** con 3 sessioni, i sottotitoli del secondo e del terzo film aspettano un passaggio intero;
   - con 3 sessioni UHD sul PC Windows (I/O del bind mount);
   - quando servisse il cambio audio senza riavvio (rendition separate);
-  - con l'ADR sull'accelerazione hardware: cambia solo l'encoder del Transcode.
+  - con l'ADR sull'accelerazione hardware: cambia solo l'encoder del Transcode. _Rivisto il 2026-12-01 con l'[ADR 0010](0010-transcode-accelerazione-hardware.md):_ la catena GPU tiene griglia, IDR forzati, pre-roll e ripartenze di D3, D4 e D7; i keyframe arrivano circa 2 fotogrammi dopo il confine, dentro la tolleranza di 250 ms.
 - **Contratto** (modifiche additive, P8, applicate in `services/video/contract`):
   - `stream.bitrate { peakBps, averageBps, audioBps }` e `stream.mediaTimestampOffsetMs`;
   - `availability` (`complete` | `growing`) sulle tracce di sottotitoli della sessione; `switchWithoutRestart` riferito solo allo stream;

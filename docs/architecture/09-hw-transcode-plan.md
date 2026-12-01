@@ -83,6 +83,11 @@ Su un host `TRANSCODE_HWACCEL=none` (il default) e sulle sorgenti fino a 1080p n
     - CPU e memoria del container durante la riproduzione;
     - `ServerInfo` con `state: ready`.
 
+## Avanzamento
+
+- **H1, passi 1–9:** fatti in `2856d8c` (2026-12-01). Un `module-implementer`, poi due `code-reviewer` in parallelo (motore e sessioni; Delivery, comandi, probe e deploy): niente di bloccante, dodici correzioni applicate. Le precisazioni sono nelle note di implementazione dell'ADR 0010. Test: suite dell'host verde salvo il noto `db-backup`; nel container con la GPU 125/125, probe pronto in circa 1,3 s, init in 1,0–1,3 s anche dopo una ripartenza a metà GOP, keyframe dei confini in ritardo di 0–24 ms.
+- **Passo 10:** vedi il journal del 2026-12-01.
+
 ## 4. Fuori da questa slice
 
 - Backend `qsv`/`vaapi` per l'N100, da fare sul NAS (ADR 0010 D8).

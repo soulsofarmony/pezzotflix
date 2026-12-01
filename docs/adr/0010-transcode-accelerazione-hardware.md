@@ -184,3 +184,13 @@ Una pipeline hardware scelta da configurazione (`TRANSCODE_HWACCEL=none|nvenc`, 
   - memoria video con remux a bitrate molto alti;
   - aggiornamenti del driver NVIDIA (coperti dal probe e dalla classe `hwaccel`, non evitati).
 - **Sul NAS:** misurare `qsv`/`vaapi` sull'N100 (velocità, init e PTS deterministici, tone-mapping, pacchetti mancanti) prima di abilitarlo. Se non regge, il NAS resta `none` e P2 torna a valere lì.
+
+## Note di implementazione (2026-12-01, slice H1)
+
+Precisazioni emerse dalla revisione del codice. Non cambiano le decisioni sopra: le affinano.
+
+- **D1, errori di decodifica del file.** `hwaccel initialisation returned error`, `Failed setup for format cuda` e `No decoder surfaces` in un'esecuzione sono un errore del video di quel file (classe `decode`): escludono il suo Transcode e lasciano il backend `ready`. Solo gli errori del dispositivo (`cuInit`, `CUDA_ERROR_`, `OpenEncodeSessionEx`, `Device creation failed`, `No capable devices found`, gli stati di perdita del dispositivo di NVENC, la memoria esaurita in un contesto CUDA/NVENC/NVDEC) mettono il backend in `failed`. Altrimenti un solo file che NVDEC non sa decodificare spegnerebbe la GPU per tutti, e il probe la riaccenderebbe dopo un minuto. Nel probe le stesse righe restano un fallimento, perché il clip di prova è noto e buono.
+- **D1, classificazione per pipeline.** Le classi `hwaccel` e quella degli errori di decodifica NVDEC si cercano solo nelle esecuzioni della catena GPU: un'esecuzione software non può mai segnare la GPU guasta.
+- **D3, tag di colore sui frame.** Prima di `scale_cuda`, quando c'è il tone-mapping, `setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc`. `tonemap_cuda` legge il transfer dai frame e rifiuta un VUI senza tag («unsupported input transfer characteristic: unknown», misurato), mentre il software lo prende dai fatti del file. Dopo le esclusioni di D4, un piano GPU con tone-mapping ha sempre una base PQ.
+- **D6, motivo della GPU non disponibile.** Il motore riceve anche un campo solo diagnostico (`hardwareUnavailable`, con stato `probing` o `failed` e il motivo). Il vincolo resta quello di D8. Con il backend configurato ma non pronto, il motivo dice «transcodifica su GPU (NVENC) momentaneamente non disponibile (…)», non il testo di P2.
+- **D3, tetto di bitrate.** `maxrate` viene da `TRANSCODE_MAX_BITRATE_BPS`, come nel software (20 Mb/s di default, livello H.264 4.1), non dai 12 Mb/s della misura.

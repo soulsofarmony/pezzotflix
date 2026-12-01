@@ -120,7 +120,7 @@ La portabilità verso un mini-PC o NAS Linux è un vincolo rigido (§18).
 7. **ffmpeg:**
    - immagine base `node:26.13.0-trixie-slim@sha256:e4db4c914bf8ad241bd24804fc25d272d89bad97e68cdc8a1414862790a02c39` (ADR 0001);
    - `jellyfin-ffmpeg8` **8.1.3-2**, versione fissata nell'`apt-get install` come `jellyfin-ffmpeg8=8.1.3-2-trixie`, installato dal repository firmato di Jellyfin, con `FFMPEG_PATH`/`FFPROBE_PATH` configurabili;
-   - nessuna GPU nel Compose base: override `compose.gpu-nvidia.yaml` / `compose.gpu-intel.yaml` e probe delle capability all'avvio. **Non ancora presenti** (il transcode dell'MVP è software): arrivano con l'ADR sull'accelerazione hardware;
+   - nessuna GPU nel Compose base: override `compose.gpu-nvidia.yaml` / `compose.gpu-intel.yaml` e probe delle capability all'avvio. **Non ancora presenti** (il transcode dell'MVP è software): arrivano con l'ADR sull'accelerazione hardware. _Aggiornamento del 2026-12-01:_ `compose.gpu-nvidia.yaml` c'è, con l'[ADR 0010](0010-transcode-accelerazione-hardware.md) D7; `compose.gpu-intel.yaml` arriva sul NAS;
    - si passa a ffmpeg 9 solo con un driver ≥ 610.
 
 ### Aggiornamento F2 (2026-11-06, orchestratore su delega)
