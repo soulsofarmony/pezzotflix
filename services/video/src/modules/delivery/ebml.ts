@@ -1,5 +1,5 @@
-// Minimal Matroska reader for the keyframe index (ADR 0003 D8): EBML header, Segment, SeekHead, Info,
-// Tracks and Cues, nothing else. Reads through a ByteSource with a byte budget, and checks every size
+// Minimal Matroska reader for the keyframe index (ADR 0003 D8) and the codec configuration of the tracks:
+// EBML header, Segment, SeekHead, Info, Tracks and Cues, nothing else. Reads through a ByteSource with a byte budget, and checks every size
 // against its parent and the file, so a corrupt or hostile file fails with an EbmlError instead of
 // reading without end. Clusters are never read.
 import type { FileHandle } from 'node:fs/promises';
@@ -56,6 +56,8 @@ export const ID = {
   TrackEntry: 0xae,
   TrackNumber: 0xd7,
   TrackType: 0x83,
+  CodecID: 0x86,
+  CodecPrivate: 0x63a2,
   Cues: 0x1c53bb6b,
   CuePoint: 0xbb,
   CueTime: 0xb3,
@@ -143,6 +145,10 @@ export interface MatroskaTrack {
   number: number;
   /** 1 video, 2 audio, 17 subtitle. */
   type: number;
+  /** CodecID ('V_MPEGH/ISO/HEVC' ...), null if absent. */
+  codecId: string | null;
+  /** CodecPrivate (hvcC, avcC ...), null if absent. */
+  codecPrivate: Buffer | null;
 }
 
 export interface MatroskaCuePoint {
@@ -174,6 +180,8 @@ export interface ReadMatroskaOptions {
   maxCuesBytes?: number;
   /** Most cue positions accepted, all tracks together (default 500k). */
   maxCuePoints?: number;
+  /** false: the Cues are not read (cues is then null); default true. */
+  cues?: boolean;
 }
 
 const MAX_HEADER_ELEMENT = 64 * 1024;
@@ -185,6 +193,7 @@ export async function readMatroskaIndex(src: ByteSource, opts: ReadMatroskaOptio
   const maxBytes = opts.maxBytes ?? 16 * 1024 * 1024;
   const maxCues = opts.maxCuesBytes ?? 8 * 1024 * 1024;
   const maxCuePoints = opts.maxCuePoints ?? 500_000;
+  const withCues = opts.cues ?? true;
   let bytesRead = 0;
   const read = async (pos: number, len: number): Promise<Buffer> => {
     if (pos < 0 || pos >= src.size) throw new EbmlError(`read outside the file at ${pos}`);
@@ -267,11 +276,15 @@ export async function readMatroskaIndex(src: ByteSource, opts: ReadMatroskaOptio
       if (entry.id !== ID.TrackEntry) continue;
       let number = 0;
       let type = 0;
+      let codecId: string | null = null;
+      let codecPrivate: Buffer | null = null;
       for (const c of children(buf, entry.start, entry.end)) {
         if (c.id === ID.TrackNumber) number = readUint(buf, c.start, c.end - c.start);
         else if (c.id === ID.TrackType) type = readUint(buf, c.start, c.end - c.start);
+        else if (c.id === ID.CodecID) codecId = buf.toString('latin1', c.start, c.end).replace(/\0+$/, '');
+        else if (c.id === ID.CodecPrivate) codecPrivate = Buffer.from(buf.subarray(c.start, c.end));
       }
-      out.push({ order: out.length, number, type });
+      out.push({ order: out.length, number, type, codecId, codecPrivate });
     }
     tracks = out;
   };
@@ -323,6 +336,7 @@ export async function readMatroskaIndex(src: ByteSource, opts: ReadMatroskaOptio
         parseTracks(await payloadAt(pos, h, MAX_TRACKS_BYTES, segEnd));
         break;
       case ID.Cues:
+        if (!withCues) break;
         parseCues(await payloadAt(pos, h, maxCues, segEnd));
         cuesPos = pos;
         break;

@@ -12,8 +12,9 @@ import {
   parseInit,
   parseMoof,
   type SplitEvent,
+  stripHvccSei,
 } from '../src/modules/delivery/bmff.ts';
-import { audioEntry, AVCC, box, esds, fakeFmp4, fakeInit, fragment, fullBox, HVCC, NON_SYNC, SYNC, traf, visualEntry } from './helpers/delivery-builders.ts';
+import { audioEntry, AVCC, box, esds, fakeFmp4, fakeInit, fragment, fullBox, HVCC, hvccWith, NON_SYNC, SYNC, traf, visualEntry } from './helpers/delivery-builders.ts';
 
 describe('boxes', () => {
   it('walks boxes and rejects overruns', () => {
@@ -173,5 +174,40 @@ describe('fragments', () => {
     const trunAt = bad.indexOf(Buffer.from('trun', 'latin1'));
     bad.writeUInt32BE(1000, trunAt + 8); // sample_count
     expect(() => parseMoof(bad, init)).toThrow(BmffError);
+  });
+});
+
+describe('stripHvccSei', () => {
+  const PS = [{ type: 32, nalus: [24] }, { type: 33, nalus: [60] }, { type: 34, nalus: [7] }];
+  /** The init as the muxer writes it from a run's first keyframe: parameter sets plus that keyframe's SEIs. */
+  const initWithSei = (seiFill: number, entry = 'hvc1') =>
+    fakeInit({ video: visualEntry(entry, box('hvcC', hvccWith([...PS, { type: 39, nalus: [{ len: 15, fill: seiFill }, 6] }, { type: 40, nalus: [{ len: 9, fill: seiFill }] }]))) });
+
+  it('two runs whose hvcC differ only in the SEIs give the same init, the one without SEI arrays', () => {
+    const a = stripHvccSei(initWithSei(0x11));
+    const b = stripHvccSei(initWithSei(0x22));
+    expect(a.equals(b)).toBe(true);
+    expect(a.equals(fakeInit({ video: visualEntry('hvc1', box('hvcC', hvccWith(PS))) }))).toBe(true);
+    expect(parseInit(a).tracks.map((t) => t.codec)).toEqual(['hvc1.2.4.L153.B0', 'mp4a.40.2']);
+    // Box sizes were rewritten on the whole path: every level still parses.
+    expect([...boxes(a)].map((x) => x.type)).toEqual(['ftyp', 'moov']);
+  });
+
+  it('also inside Dolby Vision entries; parameter sets still distinguish two inits', () => {
+    expect(stripHvccSei(initWithSei(0x11, 'dvh1')).equals(stripHvccSei(initWithSei(0x22, 'dvh1')))).toBe(true);
+    const otherSps = fakeInit({ video: visualEntry('hvc1', box('hvcC', hvccWith([PS[0]!, { type: 33, nalus: [61] }, PS[2]!, { type: 39, nalus: [6] }]))) });
+    expect(stripHvccSei(otherSps).equals(stripHvccSei(initWithSei(0x11)))).toBe(false);
+  });
+
+  it('returns the same buffer when there is no SEI or no hvcC', () => {
+    const plain = fakeInit();
+    expect(stripHvccSei(plain)).toBe(plain);
+    const avc = fakeInit({ video: visualEntry('avc1', box('avcC', AVCC)) });
+    expect(stripHvccSei(avc)).toBe(avc);
+  });
+
+  it('a truncated array is a BmffError', () => {
+    const bad = Buffer.concat([HVCC.subarray(0, 22), Buffer.from([1, 0x80 | 39, 0, 2, 0, 5, 1, 2])]);
+    expect(() => stripHvccSei(fakeInit({ video: visualEntry('hvc1', box('hvcC', bad)) }))).toThrow(BmffError);
   });
 });

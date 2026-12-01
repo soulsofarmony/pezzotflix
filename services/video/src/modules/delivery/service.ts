@@ -48,6 +48,7 @@ import { buildGrid, segmentAt, type SegmentGrid } from './grid.ts';
 import { HlsStream, ScratchQuota } from './hls-stream.ts';
 import { buildKeyframeIndex, IndexBuildError, KeyframeCache, type KeyframeIndex } from './keyframe-index.ts';
 import { resolveMediaFile } from './media-file.ts';
+import { createParameterSetsCheck } from './parameter-sets.ts';
 import { mediaPlaylist, multivariantPlaylist, videoRange } from './playlist.ts';
 import type { DeliveryProbe } from './probe.ts';
 import type { Spawn } from './process.ts';
@@ -206,6 +207,7 @@ export function createDelivery(deps: DeliveryDeps) {
   const shutDown = (): Exclude<StreamStartResult, { ok: true }> => ({ ok: false, code: 'MEDIA_UNAVAILABLE', detail: 'delivery is shutting down' });
   const cache = new KeyframeCache(config.cacheDir);
   const trickplayCache = new TrickplayCache(config.cacheDir);
+  const needsHevcConfigRebuild = createParameterSetsCheck((err, q) => log.warn({ path: q.absPath, err: String(err) }, 'Matroska Tracks not readable: HEVC configuration not checked'));
   const trickplaySpawn = deps.trickplaySpawn ?? deps.spawn;
   /** Whether ffmpeg has tonemapx (initTrickplay); until known, HDR files are not skipped. */
   let tonemapx: boolean | null = null;
@@ -489,6 +491,10 @@ export function createDelivery(deps: DeliveryDeps) {
       log.warn({ fileId: plan.file.fileId, err: String(err) }, 'keyframe index unusable');
       return { ok: false, code: 'STREAM_FAILED', failure: indexFailure(plan, `segment grid: ${String(err)}`) };
     }
+    const v0 = plan.video.source;
+    const rebuildHevcConfig = await needsHevcConfigRebuild({ absPath, container: plan.file.container, sizeBytes: plan.file.sizeBytes, mtimeMs: plan.file.mtimeMs, streamIndex: v0.streamIndex, codec: v0.codec });
+    if (shuttingDown) return shutDown();
+    if (rebuildHevcConfig) log.info({ fileId: plan.file.fileId }, 'HEVC parameter sets only in-band: hvcC rebuilt from the first keyframe of each run');
     const streamId = newId();
     const hls = new HlsStream({
       streamId,
@@ -497,7 +503,8 @@ export function createDelivery(deps: DeliveryDeps) {
       grid,
       keyframeTimes: index.times,
       preRoll: true,
-      argsFor: (seek) => directStreamArgs(plan, absPath, seek),
+      argsFor: (seek) => directStreamArgs(plan, absPath, seek, { rebuildHevcConfig }),
+      stripHvccSei: rebuildHevcConfig,
       audio: plan.audio,
       ...hlsCommon(),
     });

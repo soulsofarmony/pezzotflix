@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import type { FastifyBaseLogger } from 'fastify';
 import type { PlanAudio, PlanExclusion, SuspectDimension } from '../../shared/playback-plan.ts';
 import type { StreamFailure, StreamFailureKind } from '../../shared/ports.ts';
-import { BmffError, BoxSplitter, type InitInfo, parseInit, type SplitEvent } from './bmff.ts';
+import { BmffError, BoxSplitter, type InitInfo, parseInit, type SplitEvent, stripHvccSei } from './bmff.ts';
 import { fmp4MimeType } from './codecs.ts';
 import { type RunSeek, seekSeconds } from './ffmpeg-args.ts';
 import { type SegmentGrid, segmentStartMs } from './grid.ts';
@@ -48,6 +48,11 @@ export interface HlsStreamOptions {
   /** Scratch directory of this stream, removed on stop. */
   dir: string;
   grid: SegmentGrid;
+  /**
+   * Drop the SEI arrays of the hvcC from every run's init (stripHvccSei), before the comparison of restarts:
+   * set when the muxer builds the hvcC from each run's first keyframe (rebuildHevcConfig).
+   */
+  stripHvccSei?: boolean;
   /** Keyframe times of the index, for the pre-roll keyframe Kₖ. */
   keyframeTimes: readonly number[];
   /**
@@ -335,6 +340,8 @@ export class HlsStream {
   private async consumeRun(run: Run): Promise<void> {
     const splitter = new BoxSplitter();
     let error: { kind: StreamFailureKind; message: string } | null = null;
+    /** The output was not readable as fMP4 (or the read failed): only the message tells why. */
+    let caught = false;
     try {
       for await (const chunk of run.child.stdout as AsyncIterable<Buffer>) {
         if (run.killed) break;
@@ -347,6 +354,7 @@ export class HlsStream {
       }
     } catch (err) {
       if (!run.killed) {
+        caught = true;
         const io = err instanceof Error && 'code' in err && typeof (err as NodeJS.ErrnoException).syscall === 'string';
         error = { kind: err instanceof BmffError ? 'process_exit' : io ? 'io_error' : 'process_exit', message: String(err) };
         // We stopped reading: ffmpeg would block on the full pipe and never exit.
@@ -374,7 +382,7 @@ export class HlsStream {
     if (!error && !splitter.idle) error = { kind: 'process_exit', message: 'output ended inside a box' };
     await this.dropSink(run);
     if (error) {
-      if (error.kind === 'io_error' || exit.error) run.stderr.push(Buffer.from(`\n${error.message}\n`));
+      if (caught || error.kind === 'io_error' || exit.error) run.stderr.push(Buffer.from(`\n${error.message}\n`));
       this.fail(run, this.failureRecord(run, error.kind, { segment: run.grouper.current ?? run.k, exitCode: exit.exitCode, signal: exit.signal }));
       return;
     }
@@ -418,8 +426,9 @@ export class HlsStream {
     else if (ev.kind === 'mdat-data') await this.write(run, ev.data);
   }
 
-  private async onInit(run: Run, init: Buffer): Promise<void> {
+  private async onInit(run: Run, raw: Buffer): Promise<void> {
     run.gotInit = true;
+    const init = this.opts.stripHvccSei ? stripHvccSei(raw) : raw;
     if (this.init) {
       // Restarts must give the same init byte for byte (t1, -fflags +bitexact).
       if (!init.equals(this.init)) this.fail(run, this.failureRecord(run, 'init_mismatch', { segment: run.k }));
@@ -592,7 +601,7 @@ export class HlsStream {
     this.lastSpawnFailed = run.spawnFailed;
     this.detach(run, 'discard');
     this.opts.log.warn(
-      { streamId: this.opts.streamId, kind: failure.kind, segment: failure.segment, exitCode: failure.exitCode, stderrClass: failure.stderrClass },
+      { streamId: this.opts.streamId, kind: failure.kind, segment: failure.segment, exitCode: failure.exitCode, stderrClass: failure.stderrClass, detail: lastLine(failure.stderrTail) },
       'stream run failed',
     );
     if (failure.class === 'stream' && this.retryAvailable) {
@@ -736,4 +745,10 @@ export class HlsStream {
       return ok;
     });
   }
+}
+
+/** Last non-empty line of a stderr tail, capped for the log. */
+function lastLine(text: string): string {
+  const lines = text.split('\n').map((l) => l.trim()).filter((l) => l.length > 0);
+  return (lines[lines.length - 1] ?? '').slice(0, 300);
 }

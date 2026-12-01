@@ -62,6 +62,8 @@ export const MKV = {
   TrackEntry: 0xae,
   TrackNumber: 0xd7,
   TrackType: 0x83,
+  CodecID: 0x86,
+  CodecPrivate: 0x63a2,
   Cues: 0x1c53bb6b,
   CuePoint: 0xbb,
   CueTime: 0xb3,
@@ -85,6 +87,8 @@ export interface FakeMkvOptions {
   durationMs?: number;
   /** Info TimestampScale (ns per tick); cue times are ticks too. Default 1 ms. */
   timestampScaleNs?: number;
+  /** CodecID and CodecPrivate of the video track 1 (none by default). */
+  videoCodec?: { id: string; private?: Buffer };
 }
 
 /** A small Matroska file: header elements, one dummy Cluster, and Cues after it (unless cuesFirst). */
@@ -93,7 +97,12 @@ export function fakeMkv(opts: FakeMkvOptions = {}): Buffer {
   const info = el(MKV.Info, uint(MKV.TimestampScale, opts.timestampScaleNs ?? 1_000_000), float(MKV.Duration, opts.durationMs ?? 30_000));
   const tracks = el(
     MKV.Tracks,
-    el(MKV.TrackEntry, uint(MKV.TrackNumber, 1), uint(MKV.TrackType, 1)),
+    el(
+      MKV.TrackEntry,
+      uint(MKV.TrackNumber, 1),
+      uint(MKV.TrackType, 1),
+      ...(opts.videoCodec ? [str(MKV.CodecID, opts.videoCodec.id), ...(opts.videoCodec.private ? [bin(MKV.CodecPrivate, opts.videoCodec.private)] : [])] : []),
+    ),
     el(MKV.TrackEntry, uint(MKV.TrackNumber, 2), uint(MKV.TrackType, 2)),
   );
   const cluster = el(MKV.Cluster, Buffer.alloc(64, 0xaa));
@@ -166,6 +175,29 @@ const u64 = (v: number): Buffer => {
 };
 
 /** hvcC: Main 10, compat flags bit 2, tier L, level 153, constraint byte 0xB0. */
+/**
+ * An hvcC record: the HVCC header (Main 10, level 153) with these NAL unit arrays. Each NAL unit is len bytes
+ * of fill (default 0x40).
+ */
+export function hvccWith(arrays: { type: number; nalus: (number | { len: number; fill: number })[] }[]): Buffer {
+  const head = Buffer.from(HVCC);
+  head[22] = arrays.length;
+  const parts = [head];
+  for (const a of arrays) {
+    const h = Buffer.alloc(3);
+    h[0] = 0x80 | a.type;
+    h.writeUInt16BE(a.nalus.length, 1);
+    parts.push(h);
+    for (const n of a.nalus) {
+      const { len, fill } = typeof n === 'number' ? { len: n, fill: 0x40 } : n;
+      const l = Buffer.alloc(2);
+      l.writeUInt16BE(len, 0);
+      parts.push(l, Buffer.alloc(len, fill));
+    }
+  }
+  return Buffer.concat(parts);
+}
+
 export const HVCC = Buffer.from([1, 0x02, 0x20, 0x00, 0x00, 0x00, 0xb0, 0, 0, 0, 0, 0, 153, 0xf0, 0, 0xfc, 0xfd, 0xf8, 0xf8, 0, 0, 0x0f, 0]);
 export const AVCC = Buffer.from([1, 0x64, 0x00, 0x29, 0xff, 0xe0]);
 

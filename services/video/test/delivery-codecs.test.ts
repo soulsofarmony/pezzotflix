@@ -117,6 +117,15 @@ describe('ffmpeg command of a run (ADR 0003 D4, D11, D13)', () => {
     expect(avc).not.toContain('-c:a');
   });
 
+  it('rebuildHevcConfig: hevc_mp4toannexb before remove_dovi, video still copied', () => {
+    const rebuilt = directStreamArgs(plan(), '/m/a.mkv', null, { rebuildHevcConfig: true });
+    expect(rebuilt).toEqual(expect.arrayContaining(['-c:v', 'copy', '-bsf:v', 'hevc_mp4toannexb']));
+    const p7 = directStreamArgs(plan({ video: { kind: 'copy', source: video(), tag: 'hvc1', dolbyVision: 'remove_dovi' } }), '/m/a.mkv', null, { rebuildHevcConfig: true });
+    expect(p7.filter((a) => a === '-bsf:v')).toHaveLength(1);
+    expect(p7).toEqual(expect.arrayContaining(['-bsf:v', 'hevc_mp4toannexb,hevc_metadata=remove_dovi=1']));
+    expect(directStreamArgs(plan(), '/m/a.mkv', null)).not.toContain('-bsf:v');
+  });
+
   it('seek compensation: 0.135 s, or half the distance to the next keyframe when closer', () => {
     expect(seekSeconds(12_000, 14_000)).toBe(12.135);
     expect(seekSeconds(12_000, 12_200)).toBe(12.1);

@@ -329,6 +329,88 @@ export function parseInit(b: Buffer): InitInfo {
   return { tracks };
 }
 
+// ---------------------------------------------------------------- init normalisation
+
+const HEVC_SEI_PREFIX = 39;
+const HEVC_SEI_SUFFIX = 40;
+/** Boxes on the path moov → hvcC; stsd and the sample entries have fields before their children. */
+const INIT_CONTAINERS = new Set(['moov', 'trak', 'mdia', 'minf', 'stbl']);
+const HEVC_ENTRIES = new Set(['hvc1', 'hev1', 'dvh1', 'dvhe']);
+
+/** The hvcC record without its SEI arrays (numOfArrays adjusted), or null when it has none. */
+export function hvccWithoutSei(c: Buffer): Buffer | null {
+  if (c.length < 23) return null;
+  const keep: Buffer[] = [];
+  let dropped = false;
+  let o = 23;
+  for (let i = 0, arrays = c[22]!; i < arrays; i++) {
+    if (o + 3 > c.length) throw new BmffError('hvcC array overruns its box');
+    const type = c[o]! & 0x3f;
+    const count = c.readUInt16BE(o + 1);
+    let e = o + 3;
+    for (let n = 0; n < count; n++) {
+      if (e + 2 > c.length) throw new BmffError('hvcC NAL unit overruns its box');
+      e += 2 + c.readUInt16BE(e);
+      if (e > c.length) throw new BmffError('hvcC NAL unit overruns its box');
+    }
+    if (type === HEVC_SEI_PREFIX || type === HEVC_SEI_SUFFIX) dropped = true;
+    else keep.push(c.subarray(o, e));
+    o = e;
+  }
+  if (!dropped) return null;
+  const head = Buffer.from(c.subarray(0, 23));
+  head[22] = keep.length;
+  return Buffer.concat([head, ...keep, c.subarray(o)]);
+}
+
+/** The box with a new payload: same header (compact or largesize), size rewritten. */
+function withPayload(b: Buffer, box: Box, payload: Buffer[]): Buffer {
+  const header = Buffer.from(b.subarray(box.start, box.body));
+  const size = header.length + payload.reduce((n, p) => n + p.length, 0);
+  if (header.length === 16) header.writeBigUInt64BE(BigInt(size), 8);
+  else header.writeUInt32BE(size, 0);
+  return Buffer.concat([header, ...payload]);
+}
+
+function withoutSei(b: Buffer, start: number, end: number): { out: Buffer[]; changed: boolean } {
+  const out: Buffer[] = [];
+  let changed = false;
+  for (const box of boxes(b, start, end)) {
+    if (box.type === 'hvcC') {
+      const record = hvccWithoutSei(b.subarray(box.body, box.end));
+      if (record) {
+        out.push(withPayload(b, box, [record]));
+        changed = true;
+        continue;
+      }
+    } else {
+      const fields = INIT_CONTAINERS.has(box.type) ? 0 : box.type === 'stsd' ? 8 : HEVC_ENTRIES.has(box.type) ? VISUAL_ENTRY_HEADER : null;
+      if (fields !== null && box.body + fields <= box.end) {
+        const inner = withoutSei(b, box.body + fields, box.end);
+        if (inner.changed) {
+          out.push(withPayload(b, box, [b.subarray(box.body, box.body + fields), ...inner.out]));
+          changed = true;
+          continue;
+        }
+      }
+    }
+    out.push(b.subarray(box.start, box.end));
+  }
+  return { out, changed };
+}
+
+/**
+ * The init segment with no SEI in its hvcC. When the muxer builds the hvcC from the first packet of the run
+ * (a source whose parameter sets are only in-band, see parameter-sets.ts), it copies that keyframe's SEIs
+ * too: buffering period and picture timing change with the keyframe, so restarts would never give the same
+ * init. The SEIs stay in the samples; VPS, SPS and PPS still take part in the comparison of restarts.
+ * Returns the same buffer when there is nothing to remove.
+ */
+export function stripHvccSei(init: Buffer): Buffer {
+  const r = withoutSei(init, 0, init.length);
+  return r.changed ? Buffer.concat(r.out) : init;
+}
+
 // ---------------------------------------------------------------- fragments
 
 export interface TrafSample {

@@ -90,9 +90,15 @@ export const FMP4_MOVFLAGS = '+frag_keyframe+delay_moov+default_base_moof+frag_d
  * One run: from the start of the file (seek null) or from an indexed keyframe with -noaccurate_seek.
  * The stream indexes come from the plan (-map 0:<index>), which picks the same streams as the ADR's
  * -map 0:v:0 / -map 0:a:<n> without depending on the order of the other streams.
+ * rebuildHevcConfig: the source hvcC has no parameter sets (parameter-sets.ts). hevc_mp4toannexb turns the
+ * samples into Annex B and empties the extradata; the mp4 muxer then builds the hvcC from the first packet
+ * of the run (its VPS, SPS, PPS and SEIs) and writes length-prefixed samples again. The SEIs differ per
+ * keyframe: HlsStream strips them from the init (stripHvccSei) so that restarts compare equal.
  */
-export function directStreamArgs(plan: DirectStreamPlan, absPath: string, seek: RunSeek | null): string[] {
+export function directStreamArgs(plan: DirectStreamPlan, absPath: string, seek: RunSeek | null, opts: { rebuildHevcConfig?: boolean } = {}): string[] {
   const v = plan.video;
+  const rebuild = opts.rebuildHevcConfig === true;
+  const bsf = [...(rebuild ? ['hevc_mp4toannexb'] : []), ...(v.dolbyVision === 'remove_dovi' ? ['hevc_metadata=remove_dovi=1'] : [])];
   return [
     '-nostdin',
     '-hide_banner',
@@ -104,7 +110,7 @@ export function directStreamArgs(plan: DirectStreamPlan, absPath: string, seek: 
     ...(plan.audio ? ['-map', `0:${plan.audio.source.streamIndex}`] : []),
     '-c:v', 'copy',
     ...(v.tag ? ['-tag:v', v.tag] : []),
-    ...(v.dolbyVision === 'remove_dovi' ? ['-bsf:v', 'hevc_metadata=remove_dovi=1'] : []),
+    ...(bsf.length > 0 ? ['-bsf:v', bsf.join(',')] : []),
     ...(plan.audio ? audioArgs(plan.audio.action, plan.audio.source, seek?.keyframeMs ?? 0) : []),
     '-copyts',
     '-start_at_zero',

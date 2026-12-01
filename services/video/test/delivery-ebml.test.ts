@@ -31,8 +31,8 @@ describe('readMatroskaIndex', () => {
     expect(ix.timestampScaleNs).toBe(1_000_000);
     expect(ix.durationTicks).toBe(8000);
     expect(ix.tracks).toEqual([
-      { order: 0, number: 1, type: 1 },
-      { order: 1, number: 2, type: 2 },
+      { order: 0, number: 1, type: 1, codecId: null, codecPrivate: null },
+      { order: 1, number: 2, type: 2, codecId: null, codecPrivate: null },
     ]);
     expect(ix.cues?.get(1)?.map((p) => p.ticks)).toEqual([0, 2000, 4000, 6000]);
     expect(ix.cues?.get(2)?.map((p) => p.ticks)).toEqual([0, 4000]);
@@ -41,6 +41,16 @@ describe('readMatroskaIndex', () => {
     expect(new Set(pos).size).toBe(4);
     for (const p of pos) expect(p).toBeLessThan(buf.length);
     expect(ix.bytesRead).toBeGreaterThan(0);
+  });
+
+  it('reads CodecID and CodecPrivate; cues: false skips the Cues', async () => {
+    const hvcc = Buffer.from([1, 2, 3]);
+    const buf = fakeMkv({ videoCodec: { id: 'V_MPEGH/ISO/HEVC', private: hvcc } });
+    expect((await read(buf)).tracks[0]).toMatchObject({ codecId: 'V_MPEGH/ISO/HEVC', codecPrivate: hvcc });
+    const noCues = await read(buf, { cues: false });
+    expect(noCues.cues).toBeNull();
+    expect(noCues.tracks[0]!.codecId).toBe('V_MPEGH/ISO/HEVC');
+    expect(noCues.bytesRead).toBeLessThan((await read(buf)).bytesRead);
   });
 
   it('finds Cues placed before the first Cluster without a SeekHead entry', async () => {

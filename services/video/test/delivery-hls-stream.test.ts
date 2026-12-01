@@ -12,7 +12,7 @@ import { HlsStream, type HlsStreamOptions, ScratchQuota } from '../src/modules/d
 import { type ChildLike, type ExitInfo, failedChild } from '../src/modules/delivery/process.ts';
 import { directStreamArgs } from '../src/modules/delivery/ffmpeg-args.ts';
 import type { DirectStreamPlan, PlanAudio } from '../src/shared/playback-plan.ts';
-import { audioEntry, esds, fakeInit } from './helpers/delivery-builders.ts';
+import { audioEntry, box, esds, fakeInit, hvccWith, visualEntry } from './helpers/delivery-builders.ts';
 import { type Behavior, fakeFfmpeg } from './helpers/delivery-fake-ffmpeg.ts';
 
 const KEYFRAMES = Array.from({ length: 30 }, (_, i) => i * 2000); // a keyframe every 2 s, 60 s
@@ -228,6 +228,37 @@ describe('HlsStream', () => {
     } finally {
       process.off('unhandledRejection', onUnhandled);
     }
+  });
+
+  it('stripHvccSei: a restart whose hvcC differs only in the SEIs passes the init check; without it, init_mismatch', async () => {
+    const PS = [{ type: 32, nalus: [24] }, { type: 33, nalus: [60] }, { type: 34, nalus: [7] }];
+    const init = (fill: number) => fakeInit({ video: visualEntry('hvc1', box('hvcC', hvccWith([...PS, { type: 39, nalus: [{ len: 12, fill }] }]))) });
+    const behaviors: Behavior[] = [{ kind: 'init', init: init(1) }, { kind: 'init', init: init(2) }, { kind: 'init', init: init(3) }];
+
+    const on = stream(behaviors, { aheadMs: 8000, stripHvccSei: true });
+    expect((await on.s.start(0)).ok).toBe(true);
+    expect(await on.s.request(0)).toBe('ready');
+    expect(await on.s.request(10)).toBe('ready');
+    expect(on.runs.map((r) => r.seek)).toEqual([null, 38.135]);
+    expect(on.s.failure).toBeNull();
+
+    const off = stream(behaviors, { aheadMs: 8000 });
+    expect((await off.s.start(0)).ok).toBe(true);
+    expect(await off.s.request(0)).toBe('ready');
+    expect(await off.s.request(10)).toBe('failed');
+    expect(off.s.failure).toMatchObject({ kind: 'init_mismatch' });
+  });
+
+  it('output that is not readable keeps its reason: in the failure stderr and in the log', async () => {
+    // An empty hvcC, as ffmpeg writes it for a source whose parameter sets are only in-band.
+    const init = fakeInit({ video: visualEntry('hvc1', box('hvcC')) });
+    const warned: unknown[] = [];
+    const log = { ...silent, warn: (o: unknown) => warned.push(o) } as unknown as FastifyBaseLogger;
+    const { s } = stream([{ kind: 'init', init }], { log });
+    const r = await s.start(0);
+    expect(r.ok).toBe(false);
+    expect(r.ok ? '' : r.failure.stderrTail).toContain('hvcC too short');
+    expect(warned).toContainEqual(expect.objectContaining({ kind: 'process_exit', detail: 'BmffError: hvcC too short' }));
   });
 
   it('AAC with a PCE (channelConfiguration 0) is a terminal format failure with an audio exclusion', async () => {
