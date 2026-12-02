@@ -130,10 +130,11 @@ describe('the command of a run', () => {
   it('from 0: tone-map, scale, libx264 High with forced IDRs from the list, audio anchored, fMP4 on stdout', () => {
     const args = transcodeArgs({ plan: plan(), absPath: '/m/f.mkv', seek: null, keyframeFile: '/s/keyframes-0.txt', burn: null });
     expect(args).not.toContain('-ss');
-    expect(at(args, '-i')).toBe('file:/m/f.mkv');
+    // Video from input 0, the audio from input 1: the same file, read in step by timestamp (badly interleaved files).
+    expect(args.slice(args.indexOf('-i'), args.indexOf('-filter_complex'))).toEqual(['-i', 'file:/m/f.mkv', '-i', 'file:/m/f.mkv']);
     expect(at(args, '-filter_complex')).toBe(`[0:0]${DEINTERLACE},${toneMapFilter(source)},scale=w=1280:h=720,format=yuv420p[v]`);
     expect(at(args, '-loglevel')).toBe('level+warning');
-    expect(args.join(' ')).toContain('-map [v] -map 0:1 -c:v libx264 -preset veryfast -profile:v high -level:v 3.1 -crf 21 -maxrate 8000000 -bufsize 16000000');
+    expect(args.join(' ')).toContain('-map [v] -map 1:1 -c:v libx264 -preset veryfast -profile:v high -level:v 3.1 -crf 21 -maxrate 8000000 -bufsize 16000000');
     expect(at(args, '-/force_key_frames:v')).toBe('/s/keyframes-0.txt');
     expect(at(args, '-forced-idr')).toBe('1');
     expect(at(args, '-enc_time_base:v')).toBe('filter');
@@ -150,7 +151,7 @@ describe('the command of a run', () => {
   it('a run from Bⱼ: accurate seek on the boundary, audio anchored there; SDR at source size: no tone-map, no scale', () => {
     const sdr = plan({ video: { ...plan().video, source: { ...source, hdr: 'SDR', bitDepth: 8 }, width: 1920, height: 1080, toneMap: 'none' } });
     const args = transcodeArgs({ plan: sdr, absPath: '/m/f.mkv', seek: { seekS: 8, keyframeMs: 8000 }, keyframeFile: '/s/k.txt', burn: null });
-    expect(args.slice(args.indexOf('-ss'), args.indexOf('-i') + 2)).toEqual(['-ss', '8.000', '-i', 'file:/m/f.mkv']);
+    expect(args.slice(args.indexOf('-ss'), args.indexOf('-filter_complex'))).toEqual(['-ss', '8.000', '-i', 'file:/m/f.mkv', '-ss', '8.000', '-i', 'file:/m/f.mkv']);
     expect(args).not.toContain('-noaccurate_seek');
     expect(at(args, '-filter_complex')).toBe(`[0:0]${DEINTERLACE},format=yuv420p[v]`);
     expect(args).not.toContain('-color_trc');
@@ -170,6 +171,27 @@ describe('the command of a run', () => {
     ]);
     expect(at(k, '-filter_complex')).toContain(`[0:0]${DEINTERLACE},trim=start=40.000,zscale=`);
     expect(k.join(' ')).toContain('-map [v] -map 1:1 ');
+  });
+
+  it('without audio one input; a burned image track stays on the video input 0', () => {
+    const none = transcodeArgs({ plan: plan({ audio: null }), absPath: '/m/f.mkv', seek: { seekS: 8, keyframeMs: 8000 }, keyframeFile: '/s/k.txt', burn: null });
+    expect(none.slice(none.indexOf('-ss'), none.indexOf('-filter_complex'))).toEqual(['-ss', '8.000', '-i', 'file:/m/f.mkv']);
+    expect(none.filter((a) => a === '-map')).toEqual(['-map']);
+    expect(none).not.toContain('-c:a');
+    const burn = transcodeArgs({ plan: plan(), absPath: '/m/f.mkv', seek: null, keyframeFile: '/s/k.txt', burn: { kind: 'bitmap', trackId: 's3', streamIndex: 3 } });
+    expect(burn.filter((a) => a === '-i')).toHaveLength(2);
+    expect(at(burn, '-filter_complex')).toContain('[0:3]scale=');
+    expect(burn.join(' ')).toContain('-map [v] -map 1:1 ');
+  });
+
+  it('MPEG-TS: the audio from the video input (one input), but its own input behind a prerolled burn', () => {
+    const ts = plan({ file: { ...plan().file, container: 'mpegts' } });
+    const one = transcodeArgs({ plan: ts, absPath: '/m/f.m2ts', seek: { seekS: 8, keyframeMs: 8000 }, keyframeFile: '/s/k.txt', burn: null });
+    expect(one.slice(one.indexOf('-ss'), one.indexOf('-filter_complex'))).toEqual(['-ss', '8.000', '-i', 'file:/m/f.m2ts']);
+    expect(one.join(' ')).toContain('-map [v] -map 0:1 ');
+    const burned = transcodeArgs({ plan: ts, absPath: '/m/f.m2ts', seek: { seekS: 40, keyframeMs: 40_000 }, keyframeFile: '/s/k.txt', burn: { kind: 'bitmap', trackId: 's3', streamIndex: 3 } });
+    expect(burned.filter((a) => a === '-i')).toHaveLength(2);
+    expect(burned.join(' ')).toContain('-map [v] -map 1:1 ');
   });
 
   it('burns a text track with libass from its file', () => {
@@ -201,13 +223,14 @@ describe('the command of a run', () => {
 });
 
 describe('the software command is unchanged by the GPU pipeline (ADR 0010 D3)', () => {
-  // Captured before the nvenc branch was added: every byte of the software command stays the same.
+  // Captured before the nvenc branch was added: every byte of the software command stays the same (since
+  // then only the audio input, added for badly interleaved files).
   it('from 0, HDR10 tone-mapped and scaled, AAC 5.1', () => {
     expect(transcodeArgs({ plan: plan(), absPath: '/m/f.mkv', seek: null, keyframeFile: '/s/k0.txt', burn: null })).toEqual([
-      '-nostdin', '-hide_banner', '-nostats', '-loglevel', 'level+warning', '-i', 'file:/m/f.mkv',
+      '-nostdin', '-hide_banner', '-nostats', '-loglevel', 'level+warning', '-i', 'file:/m/f.mkv', '-i', 'file:/m/f.mkv',
       '-filter_complex',
       '[0:0]bwdif=mode=send_frame:parity=auto:deint=interlaced,zscale=tin=smpte2084:min=bt2020nc:pin=bt2020:rin=tv:t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p,sidedata=mode=delete,scale=w=1280:h=720,format=yuv420p[v]',
-      '-map', '[v]', '-map', '0:1', '-c:v', 'libx264', '-preset', 'veryfast', '-profile:v', 'high', '-level:v', '3.1', '-crf', '21',
+      '-map', '[v]', '-map', '1:1', '-c:v', 'libx264', '-preset', 'veryfast', '-profile:v', 'high', '-level:v', '3.1', '-crf', '21',
       '-maxrate', '8000000', '-bufsize', '16000000', '-/force_key_frames:v', '/s/k0.txt', '-forced-idr', '1', '-enc_time_base:v', 'filter',
       '-fps_mode:v', 'passthrough', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', '-color_range', 'tv',
       '-af', 'aresample=48000,aresample=async=1:min_comp=0.00001:first_pts=0,aformat=channel_layouts=5.1', '-c:a', 'aac', '-b:a', '640000',
@@ -247,8 +270,10 @@ describe('the GPU chain (ADR 0010 D3)', () => {
       '-nostdin', '-hide_banner', '-nostats', '-loglevel', 'level+warning',
       '-init_hw_device', 'cuda=cu:0', '-filter_hw_device', 'cu', '-hwaccel', 'cuda', '-hwaccel_output_format', 'cuda',
       '-i', 'file:/m/f.mkv',
+      // The audio input after the video's: no -hwaccel, which applies to the next input only.
+      '-i', 'file:/m/f.mkv',
       '-filter_complex', `[0:0]${NVENC_TAG_PQ},scale_cuda=w=1920:h=1080:format=p010le,${NVENC_TONEMAP}[v]`,
-      '-map', '[v]', '-map', '0:1',
+      '-map', '[v]', '-map', '1:1',
       '-c:v', 'h264_nvenc', '-preset', 'p5', '-tune', 'hq', '-profile:v', 'high', '-level:v', '4.0', // h264Level: 12 Mb/s and a 24 Mb buffer fit 4.0
       '-rc', 'vbr', '-cq', '23', '-b:v', '0', '-maxrate', '12000000', '-bufsize', '24000000',
       '-bf', '3', '-b_ref_mode', 'middle', '-rc-lookahead', '0', '-spatial_aq', '1', '-g', '250', '-multipass', 'disabled',
@@ -270,18 +295,27 @@ describe('the GPU chain (ADR 0010 D3)', () => {
 
   it('a run from Bⱼ: the accurate seek after the hardware options, audio anchored at Bⱼ, its own keyframe file', () => {
     const args = transcodeArgs({ plan: gpu(), absPath: '/m/f.mkv', seek: { seekS: 40, keyframeMs: 40_000 }, keyframeFile: '/s/keyframes-10.txt', burn: null });
-    expect(args.slice(args.indexOf('-hwaccel_output_format'), args.indexOf('-filter_complex'))).toEqual(['-hwaccel_output_format', 'cuda', '-ss', '40.000', '-i', 'file:/m/f.mkv']);
+    expect(args.slice(args.indexOf('-hwaccel_output_format'), args.indexOf('-filter_complex'))).toEqual(['-hwaccel_output_format', 'cuda', '-ss', '40.000', '-i', 'file:/m/f.mkv', '-ss', '40.000', '-i', 'file:/m/f.mkv']);
+    expect(args.filter((a) => a === '-hwaccel')).toHaveLength(1);
     expect(args).not.toContain('-noaccurate_seek');
     expect(at(args, '-af')).toContain('first_pts=1920000');
     expect(at(args, '-/force_key_frames:v')).toBe('/s/keyframes-10.txt');
   });
 
+  it('MPEG-TS: one input, the audio mapped from it', () => {
+    const ts = gpu({}, { file: { ...plan().file, container: 'mpegts' } });
+    const args = transcodeArgs({ plan: ts, absPath: '/m/f.m2ts', seek: { seekS: 40, keyframeMs: 40_000 }, keyframeFile: '/s/k.txt', burn: null });
+    expect(args.filter((a) => a === '-i')).toHaveLength(1);
+    expect(args.join(' ')).toContain('-map [v] -map 0:1 -c:v h264_nvenc');
+  });
+
   it('audio copied or absent, as in software', () => {
     const copy = transcodeArgs({ plan: gpu({}, { audio: { ...plan().audio!, action: { kind: 'copy' } } }), absPath: '/m/f.mkv', seek: null, keyframeFile: '/s/k.txt', burn: null });
-    expect(copy.join(' ')).toContain('-map [v] -map 0:1 -c:v h264_nvenc');
+    expect(copy.join(' ')).toContain('-map [v] -map 1:1 -c:v h264_nvenc');
     expect(at(copy, '-c:a')).toBe('copy');
     const none = transcodeArgs({ plan: gpu({}, { audio: null }), absPath: '/m/f.mkv', seek: null, keyframeFile: '/s/k.txt', burn: null });
     expect(none.filter((a) => a === '-map')).toHaveLength(1);
+    expect(none.filter((a) => a === '-i')).toHaveLength(1);
     expect(none).not.toContain('-c:a');
   });
 

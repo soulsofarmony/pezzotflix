@@ -308,15 +308,42 @@ export function trackBytes(segment: Buffer, init: InitInfo, trackId: number): Bu
 /**
  * The restart rule (ADR 0003 D4): a segment produced by a restart against the same segment of the run from
  * 0. Video: sample bytes identical, timestamps equal. Audio: sample bytes identical and every PTS within
- * 1 ms: ffmpeg re-times copied audio from the first packet after the seek, so a Matroska ms rounding can
- * move it by a fraction of a ms. Returns what differs, empty if nothing.
+ * 1 ms: ffmpeg re-times copied audio from the first packet of the run (av_rescale_delta), so a Matroska ms
+ * rounding can move it by a fraction of a ms. Returns what differs, empty if nothing.
+ * copiedAudioEdge: for the same reason, a copied audio frame that starts within that fraction of a ms of the
+ * boundary (the decode time of the keyframe where the muxer cuts the fragment) can land in either segment;
+ * one frame more or less at an edge is then accepted only when it starts at that boundary (within 1 ms, and
+ * the video's reorder delay), and the others are still compared.
  */
-export function restartDiff(restart: Buffer, ref: Buffer, init: InitInfo): string[] {
+export function restartDiff(restart: Buffer, ref: Buffer, init: InitInfo, opts: { copiedAudioEdge?: boolean } = {}): string[] {
   const problems: string[] = [];
   for (const t of init.tracks) {
-    const a = samplesOf(restart, init).filter((s) => s.track === t.id);
-    const b = samplesOf(ref, init).filter((s) => s.track === t.id);
+    let a = samplesOf(restart, init).filter((s) => s.track === t.id);
+    let b = samplesOf(ref, init).filter((s) => s.track === t.id);
+    let aBytes = trackBytes(restart, init, t.id);
+    let bBytes = trackBytes(ref, init, t.id);
     const tolerance = t.handler === 'vide' ? 0.001 : 1;
+    if (opts.copiedAudioEdge && t.handler === 'soun' && Math.abs(a.length - b.length) === 1) {
+      const restartLonger = a.length > b.length;
+      const [long, short] = restartLonger ? [a, b] : [b, a];
+      // The extra frame is the first one when the second pairs with the other run's first.
+      const atStart = short.length > 0 && Math.abs(long[1]!.pts - short[0]!.pts) <= tolerance;
+      const extra = atStart ? long[0]! : long.at(-1)!;
+      // Only a tie: the frame must start at the boundary keyframe's decode time in the source (where the muxer
+      // cuts the fragment), within the tolerance. The fMP4 shifts video DTS by the B-frame reorder delay
+      // (negative_cts_offsets: keyframe DTS = PTS), so the source DTS lies up to that delay before the fMP4 one.
+      const video = samplesOf(ref, init).filter((s) => init.tracks.find((x) => x.id === s.track)?.handler === 'vide');
+      const last = video.at(-1);
+      const boundary = atStart ? video[0]?.dts : last === undefined ? undefined : last.dts + last.duration;
+      const reorderMs = Math.max(0, ...video.map((s) => Math.abs(s.pts - s.dts)));
+      if (boundary !== undefined && extra.pts >= boundary - reorderMs - tolerance && extra.pts <= boundary + tolerance) {
+        const trimmed = atStart ? long.slice(1) : long.slice(0, -1);
+        const longBytes = restartLonger ? aBytes : bBytes;
+        const trimmedBytes = atStart ? longBytes.subarray(extra.size) : longBytes.subarray(0, longBytes.length - extra.size);
+        if (restartLonger) [a, aBytes] = [trimmed, trimmedBytes];
+        else [b, bBytes] = [trimmed, trimmedBytes];
+      }
+    }
     if (a.length !== b.length) {
       problems.push(`${t.handler}: ${a.length} samples, reference ${b.length}`);
       continue;
@@ -324,7 +351,7 @@ export function restartDiff(restart: Buffer, ref: Buffer, init: InitInfo): strin
     let worst = 0;
     for (const [i, s] of a.entries()) worst = Math.max(worst, Math.abs(s.pts - b[i]!.pts), Math.abs(s.duration - b[i]!.duration));
     if (worst > tolerance) problems.push(`${t.handler}: timestamps off by ${worst.toFixed(3)} ms`);
-    if (!trackBytes(restart, init, t.id).equals(trackBytes(ref, init, t.id))) problems.push(`${t.handler}: sample bytes differ`);
+    if (!aBytes.equals(bBytes)) problems.push(`${t.handler}: sample bytes differ`);
   }
   return problems;
 }

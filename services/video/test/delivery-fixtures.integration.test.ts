@@ -93,7 +93,8 @@ describe.skipIf(skip !== null)('delivery: generated fixtures', () => {
       for (let j = k; j < Math.min(k + 3, list.length); j++) {
         const r = await get(`${base(re)}${list[j]}`);
         expect(r.statusCode, list[j]).toBe(200);
-        const diff = restartDiff(r.rawPayload, segs[j]!, init);
+        // Copied audio (the default): its frames are re-timed from the run's first packet, sub-ms (restartDiff).
+        const diff = restartDiff(r.rawPayload, segs[j]!, init, { copiedAudioEdge: (audio.action ?? { kind: 'copy' }).kind === 'copy' });
         expect(diff, `${list[j]} after a restart at ${pos.ms} ms (k=${k})`).toEqual([]);
       }
       await stop(re);

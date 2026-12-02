@@ -138,7 +138,7 @@ describe('HlsStream', () => {
 
   it('a retry one keyframe earlier with converted audio anchors the audio on that earlier keyframe', async () => {
     const audio: PlanAudio = { source: { ...AAC_COPY.source, codec: 'truehd' }, action: { kind: 'convert', codec: 'aac', channels: 6, bitrateBps: 640_000, layout: '5.1' } };
-    const plan = { video: { kind: 'copy', source: { streamIndex: 0, codec: 'h264' }, tag: null, dolbyVision: 'none' }, audio } as unknown as DirectStreamPlan;
+    const plan = { file: { container: 'matroska' }, video: { kind: 'copy', source: { streamIndex: 0, codec: 'h264' }, tag: null, dolbyVision: 'none' }, audio } as unknown as DirectStreamPlan;
     const { s, runs } = stream([{ kind: 'ok' }, { kind: 'shift', ms: 500 }, { kind: 'ok' }], { aheadMs: 8000, audio, argsFor: (seek) => directStreamArgs(plan, '/m/a.mkv', seek) });
     await s.start(0);
     await s.request(0);

@@ -9,7 +9,7 @@
 import type { HdrFormat } from '../../shared/media-facts.ts';
 import type { PlanExclusion, SuspectDimension, TranscodePlan, VideoSource, VideoTranscode } from '../../shared/playback-plan.ts';
 import type { StderrClass, StreamFailure, StreamFailureKind } from '../../shared/ports.ts';
-import { audioArgs, FMP4_MOVFLAGS, OUTPUT_TS_OFFSET_MS, type RunSeek } from './ffmpeg-args.ts';
+import { audioArgs, audioInputIndex, FMP4_MOVFLAGS, OUTPUT_TS_OFFSET_MS, type RunSeek } from './ffmpeg-args.ts';
 import { buildGrid, type GridOptions, type SegmentGrid } from './grid.ts';
 
 export const X264_PRESET = 'veryfast';
@@ -168,10 +168,13 @@ export interface TranscodeRun {
 
 /**
  * One run from seek.keyframeMs (Bⱼ, the boundary before the segment asked for) or from the start. Video and
- * an image track to burn come from input 0; with a burn and j > 0 input 0 starts BURN_PREROLL_MS early (fast
- * seek) and trim drops the frames before Bⱼ, and the audio comes from input 1 with an accurate seek, so its
- * anchor is the same as without a burn. bwdif comes first: it deinterlaces the frames flagged interlaced and
- * passes the others through.
+ * an image track to burn come from input 0, the audio from input 1 (audioInputIndex: the same file, read in
+ * step by timestamp, for badly interleaved files; input 0 for MPEG-TS), both with an accurate seek to Bⱼ. With
+ * a burn and j > 0 input 0 starts BURN_PREROLL_MS early (fast seek) and trim drops the frames before Bⱼ; the
+ * audio then always has input 1 with the accurate seek, so its anchor is the same as without a burn. Known
+ * limit: for MPEG-TS that burn case is the only one with two inputs, and ffmpeg rebases each TS input on its
+ * own used streams, so video and audio may start tens of ms off the run from 0. bwdif comes first: it
+ * deinterlaces the frames flagged interlaced and passes the others through.
  */
 export function transcodeArgs(r: TranscodeRun): string[] {
   if (r.plan.video.pipeline === 'nvenc') return nvencTranscodeArgs(r);
@@ -180,11 +183,14 @@ export function transcodeArgs(r: TranscodeRun): string[] {
   const src = v.source;
   const startMs = seek?.keyframeMs ?? 0;
   const prerolled = burn?.kind === 'bitmap' && startMs > 0;
-  const audioInput = prerolled ? 1 : 0;
-
-  const inputs = prerolled
-    ? ['-noaccurate_seek', '-ss', secs(Math.max(0, startMs - BURN_PREROLL_MS)), '-i', `file:${absPath}`, ...(plan.audio ? ['-ss', secs(startMs), '-i', `file:${absPath}`] : [])]
-    : [...(startMs > 0 ? ['-ss', secs(startMs)] : []), '-i', `file:${absPath}`];
+  const seekTo = startMs > 0 ? ['-ss', secs(startMs)] : [];
+  // The prerolled video input starts early, so the audio always has its own input then.
+  const audioInput = prerolled ? 1 : audioInputIndex(plan.file.container);
+  const inputs = [
+    ...(prerolled ? ['-noaccurate_seek', '-ss', secs(Math.max(0, startMs - BURN_PREROLL_MS))] : seekTo),
+    '-i', `file:${absPath}`,
+    ...audioInputArgs(plan, audioInput, absPath, seekTo),
+  ];
 
   const head = [
     DEINTERLACE,
@@ -214,7 +220,7 @@ export function transcodeArgs(r: TranscodeRun): string[] {
     ...inputs,
     '-filter_complex', graph,
     '-map', '[v]',
-    ...(plan.audio ? ['-map', `${audioInput}:${plan.audio.source.streamIndex}`] : []),
+    ...audioMap(plan, audioInput),
     '-c:v', 'libx264',
     '-preset', X264_PRESET,
     '-profile:v', 'high',
@@ -231,6 +237,13 @@ export function transcodeArgs(r: TranscodeRun): string[] {
     ...outputTail(plan, startMs),
   ];
 }
+
+/** The audio's own input (audioInputIndex), with the run's seek; nothing when the audio is read from input 0. */
+function audioInputArgs(plan: TranscodePlan, audioInput: 0 | 1, absPath: string, seekTo: string[]): string[] {
+  return plan.audio && audioInput === 1 ? [...seekTo, '-i', `file:${absPath}`] : [];
+}
+
+const audioMap = (plan: TranscodePlan, audioInput: 0 | 1): string[] => (plan.audio ? ['-map', `${audioInput}:${plan.audio.source.streamIndex}`] : []);
 
 /** BT.709 tags of a tone-mapped output, audio, timestamps and fMP4 on stdout: the same on both pipelines (ADR 0003). */
 function outputTail(plan: TranscodePlan, startMs: number): string[] {
@@ -294,8 +307,8 @@ export function nvencEncoderArgs(width: number, height: number, frameRate: numbe
 
 /**
  * One run of the GPU chain (ADR 0010 D3): the same grid, forced IDRs, accurate seek from Bⱼ (the stream drops
- * its first segment), audio, -copyts and fMP4 as the software one. No deinterlacer and no burn-in (D4): the
- * engine never plans a burn-in above 1080p, so one here is a programming error.
+ * its first segment), audio input, -copyts and fMP4 as the software one. No deinterlacer and no burn-in
+ * (D4): the engine never plans a burn-in above 1080p, so one here is a programming error.
  */
 function nvencTranscodeArgs(r: TranscodeRun): string[] {
   const { plan, absPath, seek, burn } = r;
@@ -303,17 +316,21 @@ function nvencTranscodeArgs(r: TranscodeRun): string[] {
   const v = plan.video;
   const src = v.source;
   const startMs = seek?.keyframeMs ?? 0;
+  const seekTo = startMs > 0 ? ['-ss', secs(startMs)] : [];
+  const audioInput = audioInputIndex(plan.file.container);
   return [
     '-nostdin',
     '-hide_banner',
     '-nostats',
     '-loglevel', 'level+warning',
+    // -hwaccel and -hwaccel_output_format are options of the next input only: the audio input decodes on the CPU.
     ...NVENC_HW_INPUT,
-    ...(startMs > 0 ? ['-ss', secs(startMs)] : []),
+    ...seekTo,
     '-i', `file:${absPath}`,
+    ...audioInputArgs(plan, audioInput, absPath, seekTo),
     '-filter_complex', `[0:${src.streamIndex}]${nvencVideoFilter(v.width, v.height, v.toneMap)}[v]`,
     '-map', '[v]',
-    ...(plan.audio ? ['-map', `0:${plan.audio.source.streamIndex}`] : []),
+    ...audioMap(plan, audioInput),
     ...nvencEncoderArgs(v.width, v.height, src.frameRate, v.maxBitrateBps),
     '-/force_key_frames:v', r.keyframeFile,
     '-forced-idr', '1',

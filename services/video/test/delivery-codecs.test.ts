@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { loadConfig } from '../src/app/config.ts';
 import { audioCodecFromFacts, progressiveMimeType, servedAudioBps, videoCodecFromFacts } from '../src/modules/delivery/codecs.ts';
-import { audioArgs, audioFraming, directStreamArgs, seekSeconds } from '../src/modules/delivery/ffmpeg-args.ts';
+import { audioArgs, audioFraming, audioInputIndex, directStreamArgs, seekSeconds } from '../src/modules/delivery/ffmpeg-args.ts';
 import { classifyStderr, StderrRing } from '../src/modules/delivery/stderr.ts';
 import type { AudioSource, DirectStreamPlan, VideoSource } from '../src/shared/playback-plan.ts';
 
@@ -98,7 +98,8 @@ describe('ffmpeg command of a run (ADR 0003 D4, D11, D13)', () => {
     expect(directStreamArgs(plan(), '/media/Film/A/A.mkv', null)).toEqual([
       '-nostdin', '-hide_banner', '-nostats', '-loglevel', 'warning',
       '-i', 'file:/media/Film/A/A.mkv',
-      '-map', '0:0', '-map', '0:1',
+      '-i', 'file:/media/Film/A/A.mkv',
+      '-map', '0:0', '-map', '1:1',
       '-c:v', 'copy', '-tag:v', 'hvc1',
       '-af', 'aresample=48000,aresample=async=1:min_comp=0.00001:first_pts=0', '-c:a', 'flac', '-frame_size', '1152',
       ...TAIL,
@@ -107,14 +108,27 @@ describe('ffmpeg command of a run (ADR 0003 D4, D11, D13)', () => {
 
   it('a restart: -noaccurate_seek -ss Kₖ + 0.135, audio anchored on Kₖ; DV P7 gets remove_dovi; AVC no tag; no audio map without audio', () => {
     const p7 = directStreamArgs(plan({ video: { kind: 'copy', source: video(), tag: 'hvc1', dolbyVision: 'remove_dovi' } }), '/m/a.mkv', { seekS: seekSeconds(12_000, 14_000), keyframeMs: 12_000 });
-    expect(p7.slice(5, 8)).toEqual(['-noaccurate_seek', '-ss', '12.135000']);
+    // The audio from a second input of the same file, with the same seek (badly interleaved files).
+    expect(p7.slice(5, 19)).toEqual(['-noaccurate_seek', '-ss', '12.135000', '-i', 'file:/m/a.mkv', '-noaccurate_seek', '-ss', '12.135000', '-i', 'file:/m/a.mkv', '-map', '0:0', '-map', '1:1']);
     // FLAC frames of 1152 samples at 48 kHz (24 ms): 12 s is frame 500, first_pts 576000.
     expect(p7).toEqual(expect.arrayContaining(['-af', 'aresample=48000,aresample=async=1:min_comp=0.00001:first_pts=576000']));
     expect(p7).toEqual(expect.arrayContaining(['-bsf:v', 'hevc_metadata=remove_dovi=1']));
     const avc = directStreamArgs(plan({ video: { kind: 'copy', source: video({ codec: 'h264' }), tag: null, dolbyVision: 'none' }, audio: null }), '/m/a.mkv', null);
     expect(avc).not.toContain('-tag:v');
     expect(avc.filter((a) => a === '-map')).toHaveLength(1);
+    expect(avc.filter((a) => a === '-i')).toHaveLength(1);
+    expect(avc[avc.indexOf('-map') + 1]).toBe('0:0');
     expect(avc).not.toContain('-c:a');
+  });
+
+  it('the audio input: a second one for Matroska, WebM and MP4; MPEG-TS keeps one input (ffmpeg rebases each TS input on its own streams)', () => {
+    expect([audioInputIndex('matroska'), audioInputIndex('webm'), audioInputIndex('mp4'), audioInputIndex('mov')]).toEqual([1, 1, 1, 1]);
+    expect([audioInputIndex('mpegts'), audioInputIndex('avi'), audioInputIndex('unknown')]).toEqual([0, 0, 0]);
+    const ts = plan({ file: { ...plan().file, container: 'mpegts' } });
+    const args = directStreamArgs(ts, '/m/a.m2ts', { seekS: 12.135, keyframeMs: 12_000 });
+    expect(args.filter((a) => a === '-i')).toHaveLength(1);
+    expect(args.slice(5, 13)).toEqual(['-noaccurate_seek', '-ss', '12.135000', '-i', 'file:/m/a.m2ts', '-map', '0:0', '-map']);
+    expect(args[13]).toBe('0:1');
   });
 
   it('rebuildHevcConfig: hevc_mp4toannexb before remove_dovi, video still copied', () => {
