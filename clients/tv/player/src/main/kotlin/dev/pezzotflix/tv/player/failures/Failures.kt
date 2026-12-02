@@ -17,7 +17,8 @@ sealed interface FailureAction {
 
 /**
  * A Media3 PlaybackException reduced to what the classification needs (the engine extracts it): the error code and its
- * name, the track type of the failing renderer's format (C.TRACK_TYPE_*), and the HTTP status and URI of a failed load.
+ * name, the track type of the failing renderer's format (C.TRACK_TYPE_*), the HTTP status and URI of a failed load, and
+ * the stall when the error is Media3's own stuck-player detection (StuckPlayerException).
  */
 data class PlayerError(
     val code: Int,
@@ -25,6 +26,7 @@ data class PlayerError(
     val rendererTrackType: Int? = null,
     val httpStatus: Int? = null,
     val uri: String? = null,
+    val stall: StallKind? = null,
 )
 
 /**
@@ -35,7 +37,22 @@ object FailureClassifier {
     /** A subtitle served apart that will not load: re-plan from the subtitle, as the web client reports it. */
     fun subtitleLoadFailed(trackId: String): FailureAction = FailureAction.Replan("subtitle", "SUBTITLE_LOAD_FAILED:$trackId")
 
+    /**
+     * A stall the player cannot leave (StallWatchdog, or Media3's stuck-player detection).
+     * - A full buffer waiting for a missing track is the file's interleaving, so the suspect is the container: Direct
+     *   Play moves to Direct Stream, where the server remuxes the file.
+     * - A stall with no progress names no dimension: the server's record of the stream decides, else a heavier mode.
+     */
+    fun stalled(kind: StallKind): FailureAction = when (kind) {
+        StallKind.BUFFER_FULL -> FailureAction.Replan("container", STALLED_BUFFER_FULL)
+        StallKind.NO_PROGRESS -> FailureAction.Replan("unknown", STALLED_NO_PROGRESS)
+    }
+
+    const val STALLED_BUFFER_FULL = "PLAYBACK_STALLED_BUFFER_FULL"
+    const val STALLED_NO_PROGRESS = "PLAYBACK_STALLED_NO_PROGRESS"
+
     fun classify(e: PlayerError): FailureAction {
+        e.stall?.let { return stalled(it) }
         e.httpStatus?.let { status ->
             return when (status) {
                 401, 403, 404, 410 -> FailureAction.Restart("HTTP_$status")

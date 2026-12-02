@@ -46,6 +46,18 @@ class FailureClassifierTest {
     }
 
     @Test
+    fun stallsReplanFromTheContainerOrLetTheServerDecide() {
+        // A full buffer waiting for a badly interleaved track: Direct Play is excluded for the file, Direct Stream remuxes it.
+        assertEquals(FailureAction.Replan("container", "PLAYBACK_STALLED_BUFFER_FULL"), FailureClassifier.stalled(StallKind.BUFFER_FULL))
+        assertEquals(FailureAction.Replan("unknown", "PLAYBACK_STALLED_NO_PROGRESS"), FailureClassifier.stalled(StallKind.NO_PROGRESS))
+        // Media3's own stuck-player detection (an IllegalStateException, ERROR_CODE_FAILED_RUNTIME_CHECK) reports the same.
+        val stuck = err(PlaybackException.ERROR_CODE_FAILED_RUNTIME_CHECK).copy(stall = StallKind.BUFFER_FULL)
+        assertEquals(FailureAction.Replan("container", "PLAYBACK_STALLED_BUFFER_FULL"), FailureClassifier.classify(stuck))
+        // Any other runtime check failure stays as it was.
+        assertEquals(FailureAction.Replan("unknown", "E1004"), FailureClassifier.classify(err(PlaybackException.ERROR_CODE_FAILED_RUNTIME_CHECK)))
+    }
+
+    @Test
     fun loadRetryDelays() {
         // 503: Retry-After or 2 s, for about a minute.
         assertEquals(3_000L, LoadRetry.delayMs(503, false, 1, 3_000))

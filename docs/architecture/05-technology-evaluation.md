@@ -2250,6 +2250,8 @@ Il client non ha una preferenza audio: dichiara cosa la TV sa fare, e il motore 
 | `503 MEDIA_UNAVAILABLE` con `sessionClosed` | Mostra "il file non è raggiungibile", **senza nuovi tentativi** | Senza `sessionClosed` il `503` è transitorio: si riprova dopo `Retry-After` |
 | Altro `5xx` | Definitivo al primo errore (`500 STREAM_FAILED`), poi `reportPlaybackFailure` con `unknown` | Una `LoadErrorHandlingPolicy` propria: nessun retry sui `5xx` diversi da `503` |
 | `ERROR_CODE_IO_NETWORK_CONNECTION_*` | Nuovi tentativi con backoff, poi "connessione persa" | |
+| Stallo in buffering con `playWhenReady` e `isLoading` falso per 10 s, o `StuckPlayerException` `STUCK_BUFFERING_NOT_LOADING` | `reportPlaybackFailure` con `container`, `error: "PLAYBACK_STALLED_BUFFER_FULL"` | Buffer pieno di una sola traccia: un MKV con l'audio salvato molto dopo il video (Blow-Up, 2026-12-02). In Direct Play porta al Direct Stream. Aggiunta il 2026-12-02 |
+| Stallo in buffering senza che posizione o buffer avanzino per 90 s, o `StuckPlayerException` `STUCK_BUFFERING_NO_PROGRESS` | `reportPlaybackFailure` con `unknown`, `error: "PLAYBACK_STALLED_NO_PROGRESS"` | Più lungo dei tentativi sul `503` (60 s) e del backoff di rete: un caricamento che fallisce dà prima il suo errore. Aggiunta il 2026-12-02 |
 | Caricamento di un sottotitolo esterno (`.sup`, WebVTT) fallito | `reportPlaybackFailure` con `subtitle` | Un `503` con `Retry-After` vuol dire "in preparazione", come nel web |
 
 - **Limiti:** al massimo 3 tentativi automatici per `StartPlayback` (doc 04 §8). Esauriti, il player mostra il motivo e offre "Riprova".

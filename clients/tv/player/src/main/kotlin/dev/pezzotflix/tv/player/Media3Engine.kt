@@ -3,6 +3,7 @@ package dev.pezzotflix.tv.player
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -15,6 +16,7 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.text.Cue
 import androidx.media3.common.text.CueGroup
+import androidx.media3.common.util.StuckPlayerException
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
@@ -29,6 +31,9 @@ import dev.pezzotflix.tv.player.failures.FailureAction
 import dev.pezzotflix.tv.player.failures.FailureClassifier
 import dev.pezzotflix.tv.player.failures.PlayerError
 import dev.pezzotflix.tv.player.failures.PzfLoadErrorPolicy
+import dev.pezzotflix.tv.player.failures.StallKind
+import dev.pezzotflix.tv.player.failures.StallSample
+import dev.pezzotflix.tv.player.failures.StallWatchdog
 import dev.pezzotflix.tv.player.subtitles.SidecarOverlay
 import dev.pezzotflix.tv.player.tracks.MediaTrack
 import dev.pezzotflix.tv.player.tracks.TrackMatcher
@@ -52,6 +57,8 @@ class CueFrame(val cues: List<Cue>)
  * TrackSelectionOverride, a 100 MiB buffer cap, the TV's load error policy. Tunneling stays off.
  * Subtitles: embedded ones are Media3's; those served apart (WebVTT sidecar, PGS .sup) are the [SidecarOverlay]'s,
  * looked up at the player's position every [OVERLAY_TICK_MS]. [cues] carries whichever is showing.
+ * Stalls Media3 never leaves (a full buffer waiting for a badly interleaved track) are reported as failures by the
+ * [StallWatchdog], fed on every player event and every [WATCH_TICK_MS].
  */
 @OptIn(UnstableApi::class)
 class Media3Engine(
@@ -76,6 +83,7 @@ class Media3Engine(
     private val _cues = MutableStateFlow(CueFrame(emptyList()))
     val cues: StateFlow<CueFrame> = _cues.asStateFlow()
     private var embeddedCues: List<Cue> = emptyList()
+    private val watchdog = StallWatchdog()
 
     private val overlay = SidecarOverlay(
         http = http,
@@ -98,6 +106,13 @@ class Media3Engine(
         override fun run() {
             renderOverlay()
             if (overlay.active) main.postDelayed(this, OVERLAY_TICK_MS)
+        }
+    }
+
+    private val watchTick = object : Runnable {
+        override fun run() {
+            watch()
+            if (session != null) main.postDelayed(this, WATCH_TICK_MS)
         }
     }
 
@@ -141,6 +156,9 @@ class Media3Engine(
         player.setMediaItem(item, startMs)
         player.prepare()
         showOverlay(session)
+        watchdog.reset()
+        main.removeCallbacks(watchTick)
+        main.postDelayed(watchTick, WATCH_TICK_MS)
         return null
     }
 
@@ -159,6 +177,8 @@ class Media3Engine(
         session = null
         overlay.clear()
         main.removeCallbacks(tick)
+        main.removeCallbacks(watchTick)
+        watchdog.reset()
         embeddedCues = emptyList()
         publishCues(emptyList())
         player.stop()
@@ -199,6 +219,7 @@ class Media3Engine(
     }
 
     override fun seekTo(positionMs: Long) {
+        watchdog.reset()
         player.seekTo(positionMs)
     }
 
@@ -207,6 +228,7 @@ class Media3Engine(
     fun release() {
         overlay.clear()
         main.removeCallbacks(tick)
+        main.removeCallbacks(watchTick)
         scope.cancel()
         player.removeListener(this)
         player.release()
@@ -284,9 +306,39 @@ class Media3Engine(
 
     // ------------------------------------------------------------ state and errors
 
-    override fun onPlaybackStateChanged(playbackState: Int) = reportState()
+    override fun onPlaybackStateChanged(playbackState: Int) {
+        reportState()
+        watch()
+    }
 
     override fun onIsPlayingChanged(isPlaying: Boolean) = reportState()
+
+    override fun onIsLoadingChanged(isLoading: Boolean) = watch()
+
+    override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = watch()
+
+    override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) = watch()
+
+    /** One report per stall, through the same path as a player error: the controller re-plans from this position. */
+    private fun watch() {
+        val l = listener ?: return
+        if (session == null) return
+        val now = SystemClock.elapsedRealtime()
+        val sample = StallSample(
+            buffering = player.playbackState == Player.STATE_BUFFERING,
+            wantsToPlay = player.playWhenReady && player.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE,
+            loading = player.isLoading,
+            positionMs = player.currentPosition,
+            bufferedMs = player.bufferedPosition,
+        )
+        val kind = watchdog.update(now, sample) ?: return
+        val action = FailureClassifier.stalled(kind)
+        log(
+            "playback stalled $kind at ${sample.positionMs}ms buffered=${sample.bufferedMs}ms " +
+                "bufferingFor=${watchdog.bufferingForMs(now)}ms loading=${sample.loading} -> $action",
+        )
+        l.onFailure(action)
+    }
 
     private fun reportState() {
         val l = listener ?: return
@@ -308,9 +360,11 @@ class Media3Engine(
         val l = listener ?: return
         val renderer = (error as? ExoPlaybackException)?.takeIf { it.type == ExoPlaybackException.TYPE_RENDERER }?.rendererFormat
         var http: HttpDataSource.InvalidResponseCodeException? = null
+        var stuck: StuckPlayerException? = null
         var cause: Throwable? = error
-        while (cause != null && http == null) {
-            http = cause as? HttpDataSource.InvalidResponseCodeException
+        while (cause != null) {
+            http = http ?: cause as? HttpDataSource.InvalidResponseCodeException
+            stuck = stuck ?: cause as? StuckPlayerException
             cause = cause.cause
         }
         val e = PlayerError(
@@ -319,9 +373,14 @@ class Media3Engine(
             rendererTrackType = renderer?.let { MimeTypes.getTrackType(it.sampleMimeType) },
             httpStatus = http?.responseCode,
             uri = http?.dataSpec?.uri?.toString(),
+            stall = when (stuck?.stuckType) {
+                StuckPlayerException.STUCK_BUFFERING_NOT_LOADING -> StallKind.BUFFER_FULL
+                StuckPlayerException.STUCK_BUFFERING_NO_PROGRESS -> StallKind.NO_PROGRESS
+                else -> null
+            },
         )
         val action = FailureClassifier.classify(e)
-        log("player error ${e.codeName} status=${e.httpStatus} renderer=${renderer?.sampleMimeType} -> $action")
+        log("player error ${e.codeName} status=${e.httpStatus} renderer=${renderer?.sampleMimeType} stall=${e.stall} -> $action")
         l.onFailure(action)
     }
 
@@ -331,5 +390,7 @@ class Media3Engine(
         const val BUFFER_BYTES = 100 * 1024 * 1024
         /** Overlay cue lookup period: well under a subtitle's on-screen precision, and cheap (one binary search). */
         const val OVERLAY_TICK_MS = 40L
+        /** Stall watchdog period, besides the player events; its thresholds are seconds long. */
+        const val WATCH_TICK_MS = 1_000L
     }
 }
