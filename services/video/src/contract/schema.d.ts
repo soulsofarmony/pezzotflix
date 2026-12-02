@@ -339,7 +339,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** StopPlayback — closes the ViewingRecord and updates WatchState (90%). Idempotent. */
+        /** StopPlayback — closes the ViewingRecord and updates WatchState (watched in the last 10 %, at most the last 5 minutes). Idempotent. */
         post: operations["stopPlayback"];
         delete?: never;
         options?: never;

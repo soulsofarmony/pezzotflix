@@ -144,7 +144,7 @@ describe('recordProgress', () => {
   });
 
   it.each([
-    ['at 90 %', { positionMs: MOVIE_MS * 0.9 }],
+    ['in the last 5 minutes of a film', { positionMs: MOVIE_MS - 300_000 }],
     ['when ended', { positionMs: 1_000_000, ended: true }],
     ['when ended without a duration', { positionMs: 1_000_000, ended: true, durationMs: null }],
   ])('marks watched %s and clears the progress', (_n, over) => {
@@ -155,6 +155,14 @@ describe('recordProgress', () => {
     expect(count('playback_progress')).toBe(0);
     expect(history(m)).toEqual([{ startedAt: 10, endedAt: 20, maxPositionMs: over.positionMs, completed: 1 }]);
     expect(watch.continueWatching(pid, 10)).toEqual([]);
+  });
+
+  it('a film at 90 % is still in progress, with its resume point (D3, 2026-12-02)', () => {
+    const m = seed.item('m1');
+    watch.recordProgress(sample(m, 600_000, 10));
+    watch.recordProgress(sample(m, MOVIE_MS * 0.9, 20));
+    expect(state(m)).toMatchObject({ watched: false, resumePositionMs: MOVIE_MS * 0.9 });
+    expect(watch.continueWatching(pid, 10)).toEqual([m]);
   });
 
   it('a repeated or stale sample after completion changes nothing', () => {
@@ -199,7 +207,7 @@ describe('recordProgress', () => {
   it('keeps the known duration when a sample has none', () => {
     const m = seed.item('m1');
     watch.recordProgress(sample(m, 600_000, 10));
-    watch.recordProgress(sample(m, MOVIE_MS * 0.95, 20, { durationMs: null }));
+    watch.recordProgress(sample(m, MOVIE_MS - 60_000, 20, { durationMs: null }));
     expect(state(m).watched).toBe(true);
   });
 

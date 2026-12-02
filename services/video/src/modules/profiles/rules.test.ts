@@ -20,6 +20,13 @@ describe('thresholds', () => {
     [10, D, true, true], // ended wins
     [50_000, null, false, false], // unknown duration: only `ended` completes
     [50_000, 0, false, false],
+    // A film: the tail is 5 minutes, not 10 % (D3, 2026-12-02).
+    [6_480_000, 7_200_000, false, false],
+    [6_899_999, 7_200_000, false, false],
+    [6_900_000, 7_200_000, false, true],
+    // A 22-minute episode: 10 % (132 s) is under 5 minutes.
+    [1_187_999, 1_320_000, false, false],
+    [1_188_000, 1_320_000, false, true],
   ] as const)('isCompleted(%j, %j, ended=%j) = %j', (pos, dur, ended, out) => {
     expect(isCompleted(pos, dur, ended)).toBe(out);
   });
@@ -30,6 +37,8 @@ describe('thresholds', () => {
     [2_000, D, true],
     [89_999, D, true],
     [90_000, D, false],
+    [6_480_000, 7_200_000, true], // a film at 90 %: still in Continue watching
+    [6_900_000, 7_200_000, false],
     [5_000, 0, true], // unknown duration
   ] as const)('isInProgress(%j, %j) = %j', (pos, dur, out) => {
     expect(isInProgress(pos, dur)).toBe(out);
@@ -40,7 +49,10 @@ describe('thresholds', () => {
     [RESUME_MIN_POSITION_MS - 1, 7_200_000, null],
     [RESUME_MIN_POSITION_MS, 7_200_000, RESUME_MIN_POSITION_MS],
     [3_600_000, 7_200_000, 3_600_000],
-    [6_480_000, 7_200_000, null], // 90 %
+    [6_480_000, 7_200_000, 6_480_000], // 90 % of a 2 h film: 12 min left, still resumable
+    [6_899_999, 7_200_000, 6_899_999], // just over 5 min left
+    [6_900_000, 7_200_000, null], // last 5 minutes: watched
+    [6_156_512, 6_701_736, 6_156_512], // Blow-Up (2026-12-02): 9 min left at 91.9 %
     [60_000, 0, 60_000], // unknown duration still resumes
     [60_000, 10_000_000, 60_000], // under 2 %: not in Continue watching, but resumable
   ] as const)('resumeFrom(%j, %j) = %j', (pos, dur, out) => {

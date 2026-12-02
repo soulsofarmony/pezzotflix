@@ -127,7 +127,7 @@ export interface ProfilePlaybackPort {
 /** Implemented by modules/profiles. Used by catalog to compose Home and summaries, and by admin (moveFileState). */
 export interface ProfileStatePort {
   getStates(profileId: string, itemIds: readonly string[]): Map<string, ProfileItemState>;
-  /** Items in progress (not watched, 0 < progress < 90%), most recent first. */
+  /** Items in progress (not watched, from 2 % up to the watched tail of D3), most recent first. */
   continueWatching(profileId: string, limit: number): string[];
   /** Episode id to watch next in a series, or null. */
   nextUp(profileId: string, seriesId: string): string | null;

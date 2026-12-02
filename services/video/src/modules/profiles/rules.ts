@@ -1,8 +1,14 @@
 // Watch-state rules (doc 01 §7.2, D3): thresholds and orderings, pure so they get table tests.
 import type { ProfilePrefs } from '../../shared/ports.ts';
 
-/** Watched at or past this share of the duration (D3). */
-export const WATCHED_THRESHOLD = 0.9;
+/**
+ * Watched when what is left is at most the smaller of WATCHED_TAIL_SHARE of the duration and
+ * WATCHED_TAIL_MAX_MS (D3, revised 2026-12-02): an episode keeps the old 90 %, a film is watched only
+ * in its last 5 minutes. 90 % of a two-hour film left 12 minutes out, so a stop near the end
+ * cleared the resume point of a film not yet finished.
+ */
+export const WATCHED_TAIL_SHARE = 0.1;
+export const WATCHED_TAIL_MAX_MS = 5 * 60_000;
 /** Continue watching from this share of the duration (D3). */
 export const IN_PROGRESS_THRESHOLD = 0.02;
 /** Below this position there is nothing worth resuming: playback starts from the beginning. */
@@ -23,26 +29,31 @@ export function progressPercent(positionMs: number, durationMs: number): number 
   return Math.min(100, Math.max(0, (positionMs / durationMs) * 100));
 }
 
-/** A sample completes the item when the stream ended or the position crossed the threshold. */
+/** Position (ms) from which an item of known duration (> 0) counts as watched (D3). */
+export function watchedFromMs(durationMs: number): number {
+  return durationMs - Math.min(durationMs * WATCHED_TAIL_SHARE, WATCHED_TAIL_MAX_MS);
+}
+
+/** A sample completes the item when the stream ended or the position reached the watched tail. */
 export function isCompleted(positionMs: number, durationMs: number | null, ended: boolean): boolean {
   if (ended) return true;
-  return durationMs !== null && durationMs > 0 && positionMs >= durationMs * WATCHED_THRESHOLD;
+  return durationMs !== null && durationMs > 0 && positionMs >= watchedFromMs(durationMs);
 }
 
 /**
- * In progress (Continue watching, D3): from 2 % to under 90 % of the duration. With an unknown
- * duration any position > 0 counts.
+ * In progress (Continue watching, D3): from 2 % of the duration up to the watched tail. With an
+ * unknown duration any position > 0 counts.
  */
 export function isInProgress(positionMs: number, durationMs: number): boolean {
   if (positionMs <= 0) return false;
   if (durationMs <= 0) return true;
-  return positionMs >= durationMs * IN_PROGRESS_THRESHOLD && positionMs < durationMs * WATCHED_THRESHOLD;
+  return positionMs >= durationMs * IN_PROGRESS_THRESHOLD && positionMs < watchedFromMs(durationMs);
 }
 
-/** Resume position for a stored progress (≥ 30 s, under 90 %), or null to start from the beginning. */
+/** Resume position for a stored progress (≥ 30 s, before the watched tail), or null to start from the beginning. */
 export function resumeFrom(positionMs: number, durationMs: number): number | null {
   if (positionMs < RESUME_MIN_POSITION_MS) return null;
-  if (durationMs > 0 && positionMs >= durationMs * WATCHED_THRESHOLD) return null;
+  if (durationMs > 0 && positionMs >= watchedFromMs(durationMs)) return null;
   return positionMs;
 }
 

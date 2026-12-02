@@ -821,7 +821,7 @@
         "tags": [
           "playback"
         ],
-        "summary": "StopPlayback — closes the ViewingRecord and updates WatchState (90%). Idempotent.",
+        "summary": "StopPlayback — closes the ViewingRecord and updates WatchState (watched in the last 10 %, at most the last 5 minutes). Idempotent.",
         "requestBody": {
           "required": true,
           "content": {

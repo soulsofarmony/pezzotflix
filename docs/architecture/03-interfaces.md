@@ -120,7 +120,7 @@ Il formato preciso e il metodo di rilevamento per piattaforma sono in `04-playba
 | `ReportProgress` | sessione, posizione, stato (playing/paused/buffering), timestamp del client | Funziona anche da **heartbeat** (intervallo nell'ordine dei secondi). **Vince l'ultimo timestamp**: i report fuori ordine vengono ignorati |
 | `ChangeTracks` | sessione, audio e/o sub | Nuova PlaybackSession o locatori aggiornati. Può cambiare modalità: un sub PGS scelto su un client senza renderer PGS può imporre il burn-in, cioè un Transcode, che per il 4K nell'MVP non c'è (Playback P2). Nel browser no: il PGS lo rende il client (Playback P3) |
 | `ChangeVersion` | sessione, file | Come `ChangeTracks` ma sul file (es. 4K → 1080p) |
-| `StopPlayback` | sessione, posizione finale | Chiude il ViewingRecord, aggiorna WatchState (soglia del 90%, Domain Model D3) e libera le risorse. **Idempotente** |
+| `StopPlayback` | sessione, posizione finale | Chiude il ViewingRecord, aggiorna WatchState (soglia "visto" del Domain Model D3) e libera le risorse. **Idempotente** |
 | `ListActiveSessions` | — | Sessioni attive (per la gestione e per l'errore di limite raggiunto) |
 
 Una sessione senza heartbeat oltre un timeout (`SESSION_TIMEOUT_S`, 150 s da F2) viene **chiusa dal server**, che salva l'ultima posizione nota.
