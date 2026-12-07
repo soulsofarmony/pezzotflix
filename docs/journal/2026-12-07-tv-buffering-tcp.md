@@ -111,6 +111,7 @@ Il proprietario ha provato i film più pesanti con la 0.3.0 sul Wi‑Fi: bene fi
 | UDP inviato a 70, 90, 120 Mb/s | ne arrivano 65–67 |
 | Ping a riposo, e sotto carico | 5 ms, 31 ms medi |
 
+- **Dopo il cambio del cavo Ethernet** (stessa sera): invariato, 57–59 Mb/s in TCP con 1, 4 e 8 connessioni, 66–67 in UDP. Il limite è la tratta sulla rete elettrica, non il cavo.
 - **Lettura:** il powerline ha un tetto di circa 65 Mb/s, uguale con una connessione o con otto, e lo tiene senza buchi. Il Wi‑Fi a due salti ha un tetto più alto (circa 150 in UDP), ma in TCP dà 52–68 Mb/s irregolari.
 - **Portata media dei film** (ffprobe sui file della libreria):
 
