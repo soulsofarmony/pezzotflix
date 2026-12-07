@@ -98,6 +98,34 @@ Il proprietario ha detto sì alla disinstallazione (il controllo dei permessi l'
 - Il TV è tornato sul SSID a 5 GHz "Dimora Veneta"; il SSID "tv" a 2,4 GHz non serve.
 - Durante le prove sulla release il film è andato per una decina di minuti con l'audio; alla fine Claude ha messo il TV in standby, mentre il proprietario lo stava guardando. Da non rifare: il TV si lascia acceso com'è.
 
+## Prova con un powerline (sera del 2026-12-07)
+
+Il proprietario ha provato i film più pesanti con la 0.3.0 sul Wi‑Fi: bene fino a 36 Mb/s medi ("La classe operaia va in paradiso"), buffering a intervalli sopra i 50 GB. Poi ha collegato il TV in Ethernet a un adattatore powerline e ha chiesto una misura di banda.
+
+- **Collegamento:** il TV prende `192.168.1.33` su `eth0`; il Wi‑Fi resta senza indirizzo.
+
+| Misura sul TV, via powerline | Risultato |
+|---|---|
+| 1 connessione TCP (due giri) | 64 e 60 Mb/s medi, minimo 52 |
+| 4, 6, 8 connessioni TCP | 63, 60, 63 Mb/s medi, minimo 56 |
+| UDP inviato a 70, 90, 120 Mb/s | ne arrivano 65–67 |
+| Ping a riposo, e sotto carico | 5 ms, 31 ms medi |
+
+- **Lettura:** il powerline ha un tetto di circa 65 Mb/s, uguale con una connessione o con otto, e lo tiene senza buchi. Il Wi‑Fi a due salti ha un tetto più alto (circa 150 in UDP), ma in TCP dà 52–68 Mb/s irregolari.
+- **Portata media dei film** (ffprobe sui file della libreria):
+
+| Film | Mb/s medi | Con il powerline |
+|---|---|---|
+| C'era una volta il West | 27 | sì |
+| La classe operaia va in paradiso, La cosa | 36 | sì |
+| Arancia meccanica | 55 | sì, con poco margine |
+| Apocalypse Now (Final Cut) | 60 | al limite |
+| Mulholland Drive | 76 | no |
+| Requiem for a Dream, Il settimo sigillo | 80–81 | no |
+| The Lighthouse | 92 | no |
+
+- Il TV ha nel kernel i driver per gli adattatori USB–Ethernet gigabit (`CONFIG_USB_RTL8152`, `CONFIG_USB_NET_AX88179_178A`); nessuno è stato provato. La velocità della porta di rete del TV non si legge senza root.
+
 ## In sospeso
 
 - **Proprietario:**
