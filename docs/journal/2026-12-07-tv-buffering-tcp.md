@@ -67,7 +67,21 @@ Build di debug installata accanto all'app del proprietario (`dev.pezzotflix.tv.d
 
 - **Giro di 5 minuti** sul tratto pesante (da 7 a 13 minuti di film): a buffer pieno lo scarico segue il consumo, circa 27 Mb/s; nessun underrun dell'audio, nessuno stallo nei log.
 - **Direct Play** ("2001: Odissea nello spazio"): modalità `direct_play`, 6 connessioni, 66 s di film in 60 s di misura, nessun errore.
-- La build release con R8 compila, ma **non è stata provata sul TV**.
+- **Build release con R8 (0.3.0), provata sul TV dopo la sostituzione dell'app** (vedi sotto): primo avvio, indirizzo del server, profilo e Home a posto; sullo stesso film 7 connessioni, primi 100 MiB in 17 s, 330 MB in 75 s, nessun underrun dell'audio, nessun errore nei log.
+- **Catture dello schermo durante il film:** `screencap` restituisce a volte un fotogramma di rumore colorato sul piano video, intero o in parte.
+  - Con la release: 2 catture su 14. Con la build senza la correzione: 1 su 30.
+  - Compare anche senza la correzione, quindi non viene dal caricamento in parallelo né da R8. Va letto come un difetto della cattura; nessuno l'ha confrontato con il pannello.
+
+## Sostituzione dell'app sul TV
+
+Il proprietario ha detto sì alla disinstallazione (il controllo dei permessi l'aveva bloccata senza il suo consenso esplicito) e ha chiesto di togliere le app di prova.
+
+- **Prima:** `dev.pezzotflix.tv` 0.2.0 (versionCode 2) del 2026-11-07, firmata con la chiave di release del portatile. Senza questa correzione e senza il watchdog del 2026-12-02.
+- **Adesso:** `dev.pezzotflix.tv` 0.3.0 (versionCode 3), build release con R8 del commit `b313bb9`, firmata con la **chiave di debug del PC fisso**. Indirizzo del server e profilo reinseriti via ADB.
+- **Conseguenza:** dal fisso gli aggiornamenti si installano sopra con `adb install -r`. Una build firmata con la chiave di release del portatile chiede prima una disinstallazione. Passi in [clients/tv/README.md](../../clients/tv/README.md).
+- **Tolte dal TV:** `dev.pezzotflix.tv.diag` (la build di prova di questa sessione) e `dev.pezzotflix.s5probe` (la sonda dello spike S5, lì dal 2026-11-07).
+- **Copia della 0.2.0:** l'APK originale è stato copiato dal TV prima di disinstallarlo; sta solo nella cartella temporanea della sessione e non viene conservato.
+- Il TV era in standby e fuori dalla rete: è tornato raggiungibile circa 25 s dopo un pacchetto wake-on-LAN al suo MAC Wi‑Fi. Visto una volta sola.
 
 ## Limiti noti
 
@@ -78,18 +92,18 @@ Build di debug installata accanto all'app del proprietario (`dev.pezzotflix.tv.d
 
 ## Effetti delle prove
 
-- "C'era una volta il West": il punto di ripresa del profilo è ora a 13:15 circa. Era a 13:39 prima delle prove, e a un certo punto risultava azzerato.
+- "C'era una volta il West": il punto di ripresa del profilo è a 13:15. Era a 13:39 prima delle prove, e a un certo punto risultava azzerato. Le prove sulla release l'avevano portato a 24:21: è stato rimesso a 13:15 dall'API, con una sessione aperta e chiusa subito.
 - "2001: Odissea nello spazio": ora ha un punto di ripresa a 1:06, prima non ne aveva.
 - TV riavviato una volta; Bluetooth spento e riacceso tre volte, per 30 s l'una.
 - Il TV è tornato sul SSID a 5 GHz "Dimora Veneta"; il SSID "tv" a 2,4 GHz non serve.
+- Durante le prove sulla release il TV è stato svegliato dallo standby e il film è andato per una decina di minuti con l'audio; alla fine è stato rimesso in standby.
 
 ## In sospeso
 
 - **Proprietario:**
-  - **decidere come mettere la correzione nell'app vera.** Sul TV c'è ancora la 0.2.0 del 2026-11-07, firmata con la chiave di release che sta sul portatile: senza questa correzione e senza il watchdog del 2026-12-02. Due strade: firmare e installare dal portatile, oppure autorizzare Claude a disinstallarla e a installare dal fisso una build release firmata con la chiave di debug (si perdono solo indirizzo del server e profilo; al prossimo aggiornamento con la chiave di release servirà un'altra disinstallazione). Nel frattempo la correzione è nell'app di prova `dev.pezzotflix.tv.diag`, una seconda icona "Pezzotflix" sul TV: è una build di debug, più lenta nei menu;
   - facoltativo, sul PC server, da PowerShell come amministratore: provare BBR2 al posto di CUBIC (`netsh int tcp set supplemental template=internet congestionprovider=bbr2`, e lo stesso per `datacenter`). Aiuterebbe anche iPad e browser. Si torna indietro con `congestionprovider=cubic`;
   - cancellare la cartella `E:\pzf-b`, rimasta da una build di prova;
   - un cavo fra ripetitore e TV (il TV ha una porta Ethernet), se il ripetitore ha una porta LAN, toglierebbe un salto radio.
 - **Sul NAS (Linux):** impostare BBR sull'host (`net.ipv4.tcp_congestion_control=bbr`), così la correzione vale per ogni client.
 - **Client web e iPad:** una connessione sola per segmento. I fotogrammi persi su iPad non sono stati indagati.
-- **CLAUDE.md** dice Android TV 11; il TV oggi riporta Android 14 (SDK 34).
+- **Anteprime sulla barra (trickplay) sul TV vero:** la 0.3.0 le contiene, ma nessuno le ha ancora guardate lì.

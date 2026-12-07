@@ -402,7 +402,7 @@ La libreria reale sarà fatta soprattutto di ricodifiche come il 2001. Per quei 
 
 ### Verifiche fisiche del proprietario
 
-Tutte con l'app **"Pezzotflix S5 sonda"** (pacchetto `dev.pezzotflix.s5probe`), lasciata installata sulla TV: menu → "Sample diretti". Serve il server dei file sul portatile (`bash spikes/s5-tv-client/serve.sh`, porta 18381). Nel player: ▲ cambia traccia audio, ▼ i sottotitoli, ◀ ▶ salti, OK pausa; l'overlay mostra traccia, decoder e uscita audio.
+Tutte con l'app **"Pezzotflix S5 sonda"** (pacchetto `dev.pezzotflix.s5probe`): menu → "Sample diretti". La sonda è rimasta sulla TV fino al 2026-12-07, quando il proprietario ha chiesto di togliere le app di prova: per queste verifiche va reinstallata da `spikes/s5-tv-client/`. Serve il server dei file sul portatile (`bash spikes/s5-tv-client/serve.sh`, porta 18381). Nel player: ▲ cambia traccia audio, ▼ i sottotitoli, ◀ ▶ salti, OK pausa; l'overlay mostra traccia, decoder e uscita audio.
 
 1. **Coppia d'ascolto dell'ADR 0008** — "Ascolto 2001": traccia 1 AAC 5.1 decodificato dalla TV, traccia 2 E-AC-3 5.1 a 640 kb/s convertito dallo stesso AAC come farebbe il server, traccia 3 AC-3 ita originale come riferimento. Dialoghi chiari? Musica (Danubio blu) più ampia con l'una o l'altra? Decide se serve la politica Dolby del server.
 2. **Sincronia labiale** sull'AC-3 in bitstream (2001, scene di dialogo da 28:00) e sull'AAC.

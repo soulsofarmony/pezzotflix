@@ -65,6 +65,22 @@ La debug e la release sono firmate con chiavi diverse: `adb install -r` della re
 
 Da lì in poi ogni nuova release si installa sopra la precedente con `adb install -r`, senza perdere niente.
 
+### Dal PC fisso, senza la chiave di release
+
+Dal 2026-12-07 l'app sul TV è una build release firmata con la **chiave di debug del PC fisso**
+(`%USERPROFILE%\.android\debug.keystore`), per scelta del proprietario: la chiave di release sta solo sul portatile.
+
+1. `./gradlew assembleRelease -PpzfBuildRoot=C:/pzf-b` produce `app-release-unsigned.apk`;
+2. firmarla con `apksigner` (in `build-tools` dell'SDK; `JAVA_HOME` va dato come percorso Windows):
+   `apksigner sign --ks %USERPROFILE%\.android\debug.keystore --ks-pass pass:android --ks-key-alias androiddebugkey --key-pass pass:android <apk>`;
+3. `adb install -r <apk>`: aggiorna l'app tenendo i suoi dati.
+
+- Una build firmata con la chiave di release del portatile non si installa sopra questa: serve prima
+  `adb uninstall dev.pezzotflix.tv`, come nel passaggio dalla debug alla release.
+- Lo stesso vale se `debug.keystore` del PC fisso va perso o viene rigenerato.
+- Su un dispositivo vero la release non accetta `pzf.openItem`: per le prove automatiche serve una build di debug
+  con un `applicationIdSuffix`, che si installa accanto all'app senza toccarla.
+
 ## La chiave di release
 
 - Si trova **fuori dal repository**: `C:\Users\SimoneMen\.pezzotflix\tv-release.jks` (la chiave) e
