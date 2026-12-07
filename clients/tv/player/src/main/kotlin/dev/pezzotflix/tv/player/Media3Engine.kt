@@ -34,6 +34,7 @@ import dev.pezzotflix.tv.player.failures.PzfLoadErrorPolicy
 import dev.pezzotflix.tv.player.failures.StallKind
 import dev.pezzotflix.tv.player.failures.StallSample
 import dev.pezzotflix.tv.player.failures.StallWatchdog
+import dev.pezzotflix.tv.player.net.ParallelRangeDataSource
 import dev.pezzotflix.tv.player.subtitles.SidecarOverlay
 import dev.pezzotflix.tv.player.tracks.MediaTrack
 import dev.pezzotflix.tv.player.tracks.TrackMatcher
@@ -55,6 +56,7 @@ class CueFrame(val cues: List<Cue>)
  * The one ExoPlayer of a player screen (doc 05 §8.10): progressive Direct Play and HLS Direct Stream from the session's
  * locators (the session token is in the path; [http] carries no Bearer), the plan's tracks forced with
  * TrackSelectionOverride, a 100 MiB buffer cap, the TV's load error policy. Tunneling stays off.
+ * The file and the HLS media segments are loaded over several connections at once ([ParallelRangeDataSource]).
  * Subtitles: embedded ones are Media3's; those served apart (WebVTT sidecar, PGS .sup) are the [SidecarOverlay]'s,
  * looked up at the player's position every [OVERLAY_TICK_MS]. [cues] carries whichever is showing.
  * Stalls Media3 never leaves (a full buffer waiting for a badly interleaved track) are reported as failures by the
@@ -121,7 +123,7 @@ class Media3Engine(
             .setTargetBufferBytes(BUFFER_BYTES)
             .setPrioritizeTimeOverSizeThresholds(false)
             .build()
-        val mediaSources = DefaultMediaSourceFactory(OkHttpDataSource.Factory(http))
+        val mediaSources = DefaultMediaSourceFactory(ParallelRangeDataSource.Factory(OkHttpDataSource.Factory(http)))
             .setLoadErrorHandlingPolicy(PzfLoadErrorPolicy())
         player = ExoPlayer.Builder(context)
             .setLoadControl(loadControl)

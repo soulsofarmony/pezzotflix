@@ -2224,6 +2224,12 @@ Il client non ha una preferenza audio: dichiara cosa la TV sa fare, e il motore 
   - `DefaultLoadControl` di Media3 1.11.1 dimensiona il buffer video a 2000 segmenti da 64 KiB, circa 125 MiB, più 200 segmenti per l'audio, e li alloca come `byte[]` nello heap Java (codice di `DefaultLoadControl`);
   - con un heap di 192 MB non sta insieme alla UI: `android:largeHeap="true"` (512 MB) e `setTargetBufferBytes` a 100 MiB come valore di partenza. Le durate restano quelle predefinite, e il tetto in byte vince;
   - 100 MiB sono circa 43 s del sample tipico (19,6 Mb/s), 14 s a 60 Mb/s e 6,5 s ai 128 Mb/s di picco di un remux UHD.
+- **Caricamento su più connessioni** (decisione del 2026-12-07, [diario](../journal/2026-12-07-tv-buffering-tcp.md)):
+  - il file in Direct Play e i segmenti HLS si scaricano con richieste `Range` da 2 MiB, sei in parallelo, ognuna su una sua connessione TCP (`ParallelRangeDataSource`, davanti a `OkHttpDataSource`); in memoria restano al più 12 MiB;
+  - perché: sul Wi‑Fi del TV, due salti radio con circa l'1% di segmenti persi, una connessione sola porta 17–27 Mb/s con secondi vicino a zero, mentre da due a otto connessioni ne portano 52–68. La capacità radio c'è: 100 Mb/s in UDP arrivano interi;
+  - playlist, init, sottotitoli, trickplay e immagini restano su una richiesta sola. Un sottotitolo in estrazione è una risposta senza lunghezza, e un `Range` lo romperebbe;
+  - se il server ignora il `Range`, il client continua con una richiesta sola. Gli errori HTTP arrivano al player con lo stesso tipo di prima, quindi la tabella dei fallimenti qui sotto non cambia;
+  - alternativa scartata come unica misura: BBR sul server. Su Linux è una riga, ma sul PC di oggi il mittente è Windows (il proxy di Docker Desktop) e serve un cambio di sistema; resta utile per browser e iPad.
 - **Immagini:** con `largeHeap` la cache in memoria predefinita di Coil cresce a circa un quarto di 512 MB. Le si dà un tetto esplicito (64 MB come partenza), da tarare nella prima slice.
 - **Tunneling:** spento. In S5 non riduce i frame persi né l'avvio, e con il sample tipico rallenta un seek.
 - **Frequenza del display:** Media3 chiede da sé `Surface.setFrameRate` (strategia predefinita: solo se il cambio è senza interruzioni; giudizio dalla documentazione). Il display espone all'app solo 60 e 50 Hz, quindi l'app non può chiedere i 24 Hz. Se a 23,976 fps c'è judder, si interviene sulle impostazioni del TV, non nel codice (verifica del proprietario).

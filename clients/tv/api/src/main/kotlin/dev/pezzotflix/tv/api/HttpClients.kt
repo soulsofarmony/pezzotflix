@@ -1,5 +1,6 @@
 package dev.pezzotflix.tv.api
 
+import okhttp3.ConnectionPool
 import okhttp3.HttpUrl
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
@@ -55,11 +56,19 @@ class AuthInterceptor(
 }
 
 object HttpClients {
+    /**
+     * Idle connections the pool keeps (OkHttp's default is 5). The player loads the film over 6 connections at once
+     * (ParallelRangeDataSource, docs/journal/2026-12-07-tv-buffering-tcp.md): all of them must still be there for the
+     * next chunks, with room for the control plane's.
+     */
+    const val IDLE_CONNECTIONS = 8
+
     /** The one base client: connection pool and dispatcher are shared by the derived ones. */
     fun base(): OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
+        .connectionPool(ConnectionPool(IDLE_CONNECTIONS, 5, TimeUnit.MINUTES))
         .build()
 
     /** Control plane: Bearer and Accept-Language. Media3 and Coil use [base] (data plane: the token is in the path). */
