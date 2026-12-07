@@ -70,7 +70,7 @@ Build di debug installata accanto all'app del proprietario (`dev.pezzotflix.tv.d
 - **Build release con R8 (0.3.0), provata sul TV dopo la sostituzione dell'app** (vedi sotto): primo avvio, indirizzo del server, profilo e Home a posto; sullo stesso film 7 connessioni, primi 100 MiB in 17 s, 330 MB in 75 s, nessun underrun dell'audio, nessun errore nei log.
 - **Catture dello schermo durante il film:** `screencap` restituisce a volte un fotogramma di rumore colorato sul piano video, intero o in parte.
   - Con la release: 2 catture su 14. Con la build senza la correzione: 1 su 30.
-  - Compare anche senza la correzione, quindi non viene dal caricamento in parallelo né da R8. Va letto come un difetto della cattura; nessuno l'ha confrontato con il pannello.
+  - Compare anche senza la correzione, quindi non viene dal caricamento in parallelo né da R8. È un difetto della cattura: il proprietario guardava il TV durante le prove e sullo schermo non ha visto difetti.
 
 ## Sostituzione dell'app sul TV
 
@@ -81,7 +81,7 @@ Il proprietario ha detto sì alla disinstallazione (il controllo dei permessi l'
 - **Conseguenza:** dal fisso gli aggiornamenti si installano sopra con `adb install -r`. Una build firmata con la chiave di release del portatile chiede prima una disinstallazione. Passi in [clients/tv/README.md](../../clients/tv/README.md).
 - **Tolte dal TV:** `dev.pezzotflix.tv.diag` (la build di prova di questa sessione) e `dev.pezzotflix.s5probe` (la sonda dello spike S5, lì dal 2026-11-07).
 - **Copia della 0.2.0:** l'APK originale è stato copiato dal TV prima di disinstallarlo; sta solo nella cartella temporanea della sessione e non viene conservato.
-- Il TV era in standby e fuori dalla rete: è tornato raggiungibile circa 25 s dopo un pacchetto wake-on-LAN al suo MAC Wi‑Fi. Visto una volta sola.
+- Il TV era fuori dalla rete ed è tornato raggiungibile circa 25 s dopo un pacchetto wake-on-LAN al suo MAC Wi‑Fi. Il proprietario però era davanti al TV: non è chiaro se l'abbia svegliato il pacchetto o lui.
 
 ## Limiti noti
 
@@ -96,7 +96,7 @@ Il proprietario ha detto sì alla disinstallazione (il controllo dei permessi l'
 - "2001: Odissea nello spazio": ora ha un punto di ripresa a 1:06, prima non ne aveva.
 - TV riavviato una volta; Bluetooth spento e riacceso tre volte, per 30 s l'una.
 - Il TV è tornato sul SSID a 5 GHz "Dimora Veneta"; il SSID "tv" a 2,4 GHz non serve.
-- Durante le prove sulla release il TV è stato svegliato dallo standby e il film è andato per una decina di minuti con l'audio; alla fine è stato rimesso in standby.
+- Durante le prove sulla release il film è andato per una decina di minuti con l'audio; alla fine Claude ha messo il TV in standby, mentre il proprietario lo stava guardando. Da non rifare: il TV si lascia acceso com'è.
 
 ## In sospeso
 
