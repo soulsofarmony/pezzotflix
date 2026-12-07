@@ -3,7 +3,7 @@
 // with a pipe. Each spawn takes the next behavior (the last one repeats).
 import { Readable } from 'node:stream';
 import type { ChildLike, ExitInfo, Spawn } from '../../src/modules/delivery/process.ts';
-import { fakeFmp4 } from './delivery-builders.ts';
+import { fakeFmp4, heldFragment } from './delivery-builders.ts';
 
 export type Behavior =
   | { kind: 'ok' }
@@ -13,10 +13,20 @@ export type Behavior =
   | { kind: 'shift'; ms: number }
   /** Keyframes at or after fromMs shifted by ms: the disagreement starts later in the run. */
   | { kind: 'shiftAfter'; fromMs: number; ms: number }
-  /** Emits the init, then nothing until killed. */
+  /** Emits the init and the first fragment (ffmpeg writes them in one flush), then nothing until killed. */
   | { kind: 'hang' }
   /** Emits this init instead of the default one, then the fragments. */
-  | { kind: 'init'; init: Buffer };
+  | { kind: 'init'; init: Buffer }
+  /**
+   * The first fragment holds every GOP up to the first keyframe at or after untilMs, with the audio from
+   * audioFromMs (null: none): the muxer waiting for a late audio track. Then one fragment per keyframe.
+   */
+  | { kind: 'held'; untilMs: number; audioFromMs: number | null }
+  /**
+   * The first moof has size 0: ffmpeg could not write the size of a box larger than its 32 KiB pipe buffer.
+   * oneChunk: the init and that fragment arrive in one read, as they leave ffmpeg in one flush.
+   */
+  | { kind: 'unsized'; oneChunk?: boolean };
 
 export interface FakeRun {
   args: readonly string[];
@@ -41,7 +51,18 @@ export function fakeFfmpeg(keyframes: readonly number[], durationMs: number, beh
     const from = seek === null ? keyframes[0]! : (keyframes.filter((k) => k <= seek * 1000).at(-1) ?? keyframes[0]!);
     const shift = b.kind === 'shift' ? b.ms : 0;
     const kfs = keyframes.filter((k) => k >= from).map((k) => k + shift + (b.kind === 'shiftAfter' && k >= b.fromMs ? b.ms : 0));
-    const { init, fragments } = fakeFmp4(kfs, durationMs + shift);
+    const { init, fragments: perKeyframe } = fakeFmp4(kfs, durationMs + shift);
+    let fragments = perKeyframe;
+    if (b.kind === 'held') {
+      const cut = kfs.findIndex((k) => k >= b.untilMs);
+      const n = cut < 0 ? kfs.length : cut;
+      if (n > 0) fragments = [heldFragment(kfs.slice(0, n), kfs[n] ?? durationMs, b.audioFromMs), ...perKeyframe.slice(n)];
+    }
+    if (b.kind === 'unsized' && fragments[0]) {
+      const first = Buffer.from(fragments[0]);
+      first.writeUInt32BE(0, 0);
+      fragments = [first, ...fragments.slice(1)];
+    }
     const stderr = new Readable({ read() {} });
     const finish = (code: number) => {
       stderr.push(null);
@@ -49,9 +70,14 @@ export function fakeFfmpeg(keyframes: readonly number[], durationMs: number, beh
       exit({ exitCode: code, signal: null, error: null });
     };
     async function* body() {
-      yield b.kind === 'init' ? b.init : init;
-      if (b.kind === 'hang') await killedP;
+      const joined = b.kind === 'unsized' && b.oneChunk === true && fragments[0] !== undefined;
+      if (joined) {
+        run.emitted++;
+        yield Buffer.concat([init, fragments[0]!]);
+      } else yield b.kind === 'init' ? b.init : init;
       for (const [i, f] of fragments.entries()) {
+        if (joined && i === 0) continue;
+        if (b.kind === 'hang' && i === 1) await killedP;
         if (b.kind === 'exit' && i >= b.after) {
           stderr.push(b.stderr);
           finish(1);

@@ -282,6 +282,21 @@ export function fragment(trafs: Buffer[], mdatBytes: number): Buffer {
 }
 
 /**
+ * One fragment holding every GOP from keyframesMs[0] to endMs, as the mp4 muxer writes the first fragment of
+ * a run while it waits for the audio (delay_moov): a sync sample at each keyframe, the audio from audioFromMs
+ * (none when null). Same timings as fakeFmp4.
+ */
+export function heldFragment(keyframesMs: readonly number[], endMs: number, audioFromMs: number | null): Buffer {
+  const ts = 16_000;
+  const first = keyframesMs[0]!;
+  const n = Math.max(1, Math.round((endMs - first) / 40));
+  const video = traf(1, ((first + 10_000) * ts) / 1000, Array.from({ length: n }, (_, j) => ({ duration: (40 * ts) / 1000, size: 100, flags: keyframesMs.includes(first + j * 40) ? SYNC : NON_SYNC, cts: 0 })));
+  const audioFrames = audioFromMs === null ? 0 : Math.max(1, Math.round((endMs - audioFromMs) / 21.333));
+  const audio = audioFromMs === null ? [] : [traf(2, Math.round(((audioFromMs + 10_000) * 48_000) / 1000), Array.from({ length: audioFrames }, () => ({ duration: 1024, size: 10 })))];
+  return fragment([video, ...audio], n * 100 + audioFrames * 10);
+}
+
+/**
  * A fragmented MP4 stream like ffmpeg's: init, then one fragment per video keyframe, keyframe PTS on
  * the original timeline + 10 s. keyframesMs are the keyframe PTS (ms); each GOP has 1 video sample per
  * 40 ms and a 1024-sample audio frame per 21.333 ms.

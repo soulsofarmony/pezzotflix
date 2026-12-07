@@ -9,6 +9,19 @@ export class BmffError extends Error {
   }
 }
 
+/**
+ * A top-level box whose size field is 0. On a pipe ffmpeg writes a box's size after its content, from a
+ * 32 KiB buffer: a box larger than that keeps the 0 it started with (a moof of ~2700 video samples).
+ */
+export class UnsizedBoxError extends BmffError {
+  readonly boxType: string;
+  constructor(boxType: string) {
+    super(`box ${JSON.stringify(boxType)} with size 0 (to end of stream) is not supported`);
+    this.name = 'UnsizedBoxError';
+    this.boxType = boxType;
+  }
+}
+
 export interface Box {
   type: string;
   /** Offsets in the buffer: header start, payload start, end. */
@@ -120,7 +133,7 @@ export class BoxSplitter {
         size = Number(big);
         headerLen = 16;
       } else if (size === 0) {
-        throw new BmffError(`box ${JSON.stringify(type)} with size 0 (to end of stream) is not supported`);
+        throw new UnsizedBoxError(type);
       }
       if (size < headerLen) throw new BmffError(`box ${JSON.stringify(type)} with invalid size ${size}`);
       if (!/^[\x20-\x7e]{4}$/.test(type)) throw new BmffError(`invalid box type ${JSON.stringify(type)}`);

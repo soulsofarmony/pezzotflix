@@ -9,18 +9,24 @@ import { join } from 'node:path';
 import type { FastifyBaseLogger } from 'fastify';
 import type { PlanAudio, PlanExclusion, SuspectDimension } from '../../shared/playback-plan.ts';
 import type { StreamFailure, StreamFailureKind } from '../../shared/ports.ts';
-import { BmffError, BoxSplitter, type InitInfo, parseInit, type SplitEvent, stripHvccSei } from './bmff.ts';
+import { BmffError, BoxSplitter, type InitInfo, parseInit, type SplitEvent, stripHvccSei, UnsizedBoxError } from './bmff.ts';
 import { fmp4MimeType } from './codecs.ts';
 import { type RunSeek, seekSeconds } from './ffmpeg-args.ts';
 import { type SegmentGrid, segmentStartMs } from './grid.ts';
 import { INIT_SEGMENT, segmentName } from './playlist.ts';
 import { type ChildLike, type KillMode, type Spawn, terminate } from './process.ts';
-import { fragmentKeyframeMs, KEYFRAME_TOLERANCE_MS, SegmentGrouper } from './segmenter.ts';
+import { type FragmentTimes, fragmentTimes, heldBoundary, KEYFRAME_TOLERANCE_MS, SegmentGrouper } from './segmenter.ts';
 import { classifyStderr, StderrRing } from './stderr.ts';
 import type { BlameFn } from './transcode-args.ts';
 
 /** ADR 0003 D6: a request this many segments ahead of the run waits for it instead of restarting. */
 export const WAIT_WINDOW_SEGMENTS = 3;
+/**
+ * A copied audio track is late when its first sample in a run's first fragment comes more than this after the
+ * fragment's keyframe. Less is the track's own block length: after a seek the copy starts at the first block
+ * from the keyframe on (256 ms for a block of 8 AC-3 frames). A retry one keyframe earlier does not wait.
+ */
+export const LATE_AUDIO_MS = 1000;
 
 /**
  * Global scratch quota (SCRATCH_MAX_BYTES, ADR 0006), shared by every stream. Bytes count as they are
@@ -113,6 +119,8 @@ interface Run {
   child: ChildLike;
   stderr: StderrRing;
   grouper: SegmentGrouper;
+  /** Fragments (moof boxes) read so far. */
+  fragments: number;
   initParts: Buffer[];
   gotInit: boolean;
   sink: Sink | null;
@@ -136,6 +144,7 @@ export class HlsStream {
   private init: Buffer | null = null;
   private initInfo: InitInfo | null = null;
   private videoTrackId = 0;
+  private audioTrackId: number | null = null;
   private run: Run | null = null;
   private readonly dying = new Set<Promise<void>>();
   private retryAvailable = true;
@@ -313,6 +322,7 @@ export class HlsStream {
       child,
       stderr,
       grouper: new SegmentGrouper(this.opts.grid.starts, k, this.opts.earlyMs ?? KEYFRAME_TOLERANCE_MS, this.opts.lateMs ?? KEYFRAME_TOLERANCE_MS),
+      fragments: 0,
       initParts: [],
       gotInit: false,
       sink: null,
@@ -358,7 +368,10 @@ export class HlsStream {
       if (!run.killed) {
         caught = true;
         const io = err instanceof Error && 'code' in err && typeof (err as NodeJS.ErrnoException).syscall === 'string';
-        error = { kind: err instanceof BmffError ? 'process_exit' : io ? 'io_error' : 'process_exit', message: String(err) };
+        // The first moof of a run too large for ffmpeg to size it, with the audio copied: held for the audio.
+        // Judged on the plan: the splitter threw away the moov that came in the same chunk, so no init was read.
+        const held = err instanceof UnsizedBoxError && err.boxType === 'moof' && run.fragments === 0 && this.opts.audio?.action.kind === 'copy';
+        error = { kind: held ? 'audio_starts_late' : err instanceof BmffError ? 'process_exit' : io ? 'io_error' : 'process_exit', message: String(err) };
         // We stopped reading: ffmpeg would block on the full pipe and never exit.
         run.child.kill('SIGKILL');
         run.child.stdout.destroy();
@@ -402,8 +415,10 @@ export class HlsStream {
       }
       if (ev.type !== 'moof') return; // styp, sidx, free, mfra: not part of the segments
       if (!run.gotInit || !this.initInfo) throw new BmffError('fragment before the init segment');
-      const kf = fragmentKeyframeMs(ev.data, this.initInfo, this.videoTrackId);
-      const d = run.grouper.place(kf);
+      const times = fragmentTimes(ev.data, this.initInfo, this.videoTrackId, this.audioTrackId);
+      if (run.fragments++ === 0 && this.heldForAudio(run, times)) return;
+      this.confirmStart();
+      const d = run.grouper.place(times.keyframeMs);
       switch (d.action) {
         case 'discard':
           await this.dropSink(run);
@@ -428,6 +443,46 @@ export class HlsStream {
     else if (ev.kind === 'mdat-data') await this.write(run, ev.data);
   }
 
+  /**
+   * The first fragment of a run that the muxer kept open for the audio. ffmpeg's mp4 muxer (delay_moov)
+   * writes nothing until every track has a packet: a copied audio track that starts after the video (The
+   * Lighthouse: a dub with no packet before 10.1 s) makes the first fragment hold every GOP up to the
+   * audio's start, so the boundaries in between are never cut, by this run or by a restart. A conversion
+   * fills the start with silence (audioArgs, first_pts): the failure is the format's, it excludes the copy
+   * and the next plan converts the track. A fragment held for any other reason is left to the grouper: after
+   * a seek a copied track starts up to one block (a few hundred ms) after the keyframe, which is not late,
+   * and the retry one keyframe earlier gets past it. On that retry any audio that starts after the keyframe
+   * is late: the earlier keyframe did not help, a conversion will.
+   */
+  private heldForAudio(run: Run, t: FragmentTimes): boolean {
+    if (!this.copiesAudio() || t.keyframeMs === null) return false;
+    if (t.audioStartMs !== null && t.audioStartMs - t.keyframeMs <= (run.extra > 0 ? 0 : LATE_AUDIO_MS)) return false;
+    const segment = heldBoundary(this.opts.grid.starts, run.k, t, this.opts.earlyMs ?? KEYFRAME_TOLERANCE_MS);
+    if (segment === null) return false;
+    this.opts.log.warn(
+      { streamId: this.opts.streamId, segment, boundaryMs: this.opts.grid.starts[segment], keyframeMs: t.keyframeMs, audioStartMs: t.audioStartMs },
+      'the copied audio starts late: the first fragment runs past a segment boundary',
+    );
+    this.fail(run, this.failureRecord(run, 'audio_starts_late', { segment }));
+    return true;
+  }
+
+  private copiesAudio(): boolean {
+    return this.opts.audio?.action.kind === 'copy' && this.audioTrackId !== null;
+  }
+
+  /**
+   * The start succeeds when the stream's first fragment has been read and judged, not at the init: the muxer
+   * writes both in one flush (delay_moov), and a failure found on that fragment (heldForAudio) is then the
+   * start's own, re-planned by the Session Manager before the client sees a stream.
+   */
+  private confirmStart(): void {
+    if (this.started || !this.mime) return;
+    this.started = true;
+    this.startWaiter?.({ ok: true, ...this.mime });
+    this.startWaiter = null;
+  }
+
   private async onInit(run: Run, raw: Buffer): Promise<void> {
     run.gotInit = true;
     const init = this.opts.stripHvccSei ? stripHvccSei(raw) : raw;
@@ -448,17 +503,16 @@ export class HlsStream {
       this.fail(run, this.failureRecord(run, 'aac_channel_config', { segment: run.k }));
       return;
     }
-    this.init = init;
-    this.initInfo = info;
-    this.videoTrackId = video.id;
-    const codecs = [video.codec ?? video.entry, ...(audio ? [audio.codec ?? audio.entry] : [])];
-    this.mime = { mimeType: fmp4MimeType(codecs), codecs };
     const part = `${this.initPath()}.part`;
     await writeFile(part, init);
     await rename(part, this.initPath());
-    this.started = true;
-    this.startWaiter?.({ ok: true, ...this.mime });
-    this.startWaiter = null;
+    // Only once the init is on disk: a failed write leaves no init for the retry to match and start on.
+    this.init = init;
+    this.initInfo = info;
+    this.videoTrackId = video.id;
+    this.audioTrackId = audio?.id ?? null;
+    const codecs = [video.codec ?? video.entry, ...(audio ? [audio.codec ?? audio.entry] : [])];
+    this.mime = { mimeType: fmp4MimeType(codecs), codecs };
   }
 
   private async openSink(run: Run, segment: number): Promise<void> {
@@ -636,6 +690,10 @@ export class HlsStream {
         audio?.action.kind === 'convert'
           ? { dimension: 'audio', action: 'convert', codec: 'aac', cause: 'server', error: kind }
           : { dimension: 'audio', action: 'copy', codec: audio?.source.codec ?? 'aac', profile: audio?.source.profile ?? null, cause: 'server', error: kind };
+    } else if (kind === 'audio_starts_late') {
+      cls = 'format';
+      suspect = 'audio';
+      exclusion = audio ? { dimension: 'audio', action: 'copy', codec: audio.source.codec, profile: audio.source.profile ?? null, cause: 'server', error: kind } : null;
     } else if (kind === 'restart_mismatch' || kind === 'init_mismatch') {
       suspect = 'video';
       exclusion = { dimension: 'video', fileId: this.opts.fileId, mode: this.opts.mode ?? 'direct_stream', cause: 'server', error: kind };

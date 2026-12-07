@@ -13,11 +13,53 @@ export const KEYFRAME_TOLERANCE_MS = 1;
  * with a sync sample (a fragment without video, or a continuation).
  */
 export function fragmentKeyframeMs(moof: Buffer, init: InitInfo, videoTrackId: number): number | null {
-  const video = parseMoof(moof, init).find((t) => t.trackId === videoTrackId);
+  return fragmentTimes(moof, init, videoTrackId).keyframeMs;
+}
+
+/** Times of one fragment on the original timeline (ms), read from its moof. */
+export interface FragmentTimes {
+  /** PTS of the keyframe the video traf starts with; null without one (see fragmentKeyframeMs). */
+  keyframeMs: number | null;
+  /** PTS of the last sync sample after the first; null when the video traf holds one GOP, as ffmpeg cuts them. */
+  laterKeyframeMs: number | null;
+  /** DTS of the first audio sample; null when the fragment has no audio sample (or audioTrackId is null). */
+  audioStartMs: number | null;
+}
+
+export function fragmentTimes(moof: Buffer, init: InitInfo, videoTrackId: number, audioTrackId: number | null = null): FragmentTimes {
+  const trafs = parseMoof(moof, init);
+  const toMs = (trackId: number, ticks: number): number => (ticks * 1000) / (init.tracks.find((t) => t.id === trackId)?.timescale ?? 1) - OUTPUT_TS_OFFSET_MS;
+  const video = trafs.find((t) => t.trackId === videoTrackId);
   const first = video?.samples[0];
-  if (!video || !first || !isSyncSample(first.flags)) return null;
-  const timescale = init.tracks.find((t) => t.id === videoTrackId)?.timescale ?? 1;
-  return ((video.baseDecodeTime + first.cts) * 1000) / timescale - OUTPUT_TS_OFFSET_MS;
+  let keyframeMs: number | null = null;
+  let laterKeyframeMs: number | null = null;
+  if (video && first && isSyncSample(first.flags)) {
+    keyframeMs = toMs(videoTrackId, video.baseDecodeTime + first.cts);
+    let dts = video.baseDecodeTime + first.duration;
+    for (const s of video.samples.slice(1)) {
+      if (isSyncSample(s.flags)) laterKeyframeMs = toMs(videoTrackId, dts + s.cts);
+      dts += s.duration;
+    }
+  }
+  const audio = audioTrackId === null ? undefined : trafs.find((t) => t.trackId === audioTrackId && t.samples.length > 0);
+  return { keyframeMs, laterKeyframeMs, audioStartMs: audio && audioTrackId !== null ? toMs(audioTrackId, audio.baseDecodeTime) : null };
+}
+
+/**
+ * The segment whose opening keyframe lies inside the first fragment of a run for segment k, or null (pure).
+ * ffmpeg cuts a fragment at every video keyframe, so a fragment never holds the keyframe of a later
+ * boundary, with one exception: with delay_moov the mp4 muxer leaves the first fragment of a run open
+ * until every track has a packet. Only boundaries from Bₖ on count (the pre-roll before Bₖ is discarded
+ * anyway), and only the first one after the fragment's own keyframe: keyframe times ascend.
+ */
+export function heldBoundary(starts: readonly number[], k: number, t: FragmentTimes, toleranceMs = KEYFRAME_TOLERANCE_MS): number | null {
+  if (t.keyframeMs === null || t.laterKeyframeMs === null) return null;
+  for (let j = Math.max(k, 1); j < starts.length; j++) {
+    const b = starts[j]!;
+    if (b <= t.keyframeMs + toleranceMs) continue;
+    return t.laterKeyframeMs >= b - toleranceMs ? j : null;
+  }
+  return null;
 }
 
 export type SegmentDecision =

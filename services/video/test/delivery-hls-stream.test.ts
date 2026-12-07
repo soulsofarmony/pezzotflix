@@ -1,7 +1,7 @@
 // HlsStream with a fake ffmpeg (ADR 0003 D4–D7): wait or restart, pre-roll seek, backpressure, idle
 // kill, one retry (one keyframe earlier after a mismatch), terminal failure, request timeout, PCE check.
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -274,6 +274,120 @@ describe('HlsStream', () => {
       exclusion: { dimension: 'audio', action: 'copy', codec: 'aac', profile: 'LC', cause: 'server', error: 'aac_channel_config' },
     });
     expect(runs).toHaveLength(1);
+  });
+
+  // The Lighthouse (2026-12-07): the copied dub has no packet before 10.1 s, so the muxer writes the first
+  // fragment only then, with every GOP up to there.
+  const LATE_COPY = { dimension: 'audio', action: 'copy', codec: 'aac', profile: 'LC', cause: 'server', error: 'audio_starts_late' };
+  const failureOf = (r: Awaited<ReturnType<HlsStream['start']>>) => (r.ok ? null : r.failure);
+
+  it('copied audio that starts after a boundary: the start fails, a format failure that excludes the copy, no retry', async () => {
+    const warned: unknown[] = [];
+    const log = { ...silent, warn: (o: unknown) => warned.push(o) } as unknown as FastifyBaseLogger;
+    const { s, runs } = stream([{ kind: 'held', untilMs: 12_000, audioFromMs: 10_100 }], { log });
+    // The init came with that fragment, but the start waits for the fragment to be judged.
+    expect(failureOf(await s.start(0))).toMatchObject({ kind: 'audio_starts_late', class: 'format', suspect: 'audio', segment: 1, positionMs: 4000, terminal: true, exclusion: LATE_COPY });
+    expect(s.terminal).toBe(true);
+    expect(await s.request(0)).toBe('failed');
+    expect(runs).toHaveLength(1);
+    expect(s.isReady(0)).toBe(false);
+    expect(warned).toContainEqual({ streamId: 'st', segment: 1, boundaryMs: 4000, keyframeMs: 0, audioStartMs: 10_100 });
+  });
+
+  it('a start inside the silent part fails the same way, at the segment it was asked for', async () => {
+    const { s, runs } = stream([{ kind: 'held', untilMs: 12_000, audioFromMs: 10_100 }]);
+    // -ss 6.135: the fragment holds the GOPs at 6, 8 and 10 s, across B₂ = 8 s.
+    expect(failureOf(await s.start(2))).toMatchObject({ kind: 'audio_starts_late', class: 'format', segment: 2, positionMs: 8000, terminal: true, exclusion: LATE_COPY });
+    expect(runs.map((r) => r.seek)).toEqual([6.135]);
+  });
+
+  it('a fragment the muxer flushed with no audio at all (the track never starts) fails the same way', async () => {
+    const { s } = stream([{ kind: 'held', untilMs: 12_000, audioFromMs: null }]);
+    expect(failureOf(await s.start(0))).toMatchObject({ kind: 'audio_starts_late', segment: 1, exclusion: LATE_COPY });
+  });
+
+  it('a first moof too large for ffmpeg to size it (size 0), audio copied: the same failure, at the segment of the run', async () => {
+    const { s, runs } = stream([{ kind: 'unsized' }]);
+    expect(failureOf(await s.start(3))).toMatchObject({ kind: 'audio_starts_late', class: 'format', suspect: 'audio', segment: 3, positionMs: 12_000, terminal: true, exclusion: LATE_COPY });
+    expect(runs).toHaveLength(1);
+    // Init and fragment in one read: the splitter stops at the moof before the init is handled.
+    const joined = stream([{ kind: 'unsized', oneChunk: true }]);
+    expect(failureOf(await joined.s.start(0))).toMatchObject({ kind: 'audio_starts_late', class: 'format', segment: 0, terminal: true, exclusion: LATE_COPY });
+    expect(joined.runs).toHaveLength(1);
+    // With the audio converted it is an unreadable output like any other: retried once.
+    const convert: PlanAudio = { source: { ...AAC_COPY.source, codec: 'truehd' }, action: { kind: 'convert', codec: 'aac', channels: 6, bitrateBps: 640_000, layout: '5.1' } };
+    const converted = stream([{ kind: 'unsized' }, { kind: 'ok' }], { audio: convert });
+    expect((await converted.s.start(0)).ok).toBe(true);
+    expect(converted.s.failure).toMatchObject({ kind: 'process_exit', class: 'stream', exclusion: null });
+    expect(converted.runs).toHaveLength(2);
+  });
+
+  it('copied audio that starts late but before the next boundary is served: no boundary was lost', async () => {
+    const { s, runs } = stream([{ kind: 'held', untilMs: 4000, audioFromMs: 2100 }]);
+    expect((await s.start(0)).ok).toBe(true);
+    for (let j = 0; j < 3; j++) expect(await s.request(j)).toBe('ready');
+    expect(runs).toHaveLength(1);
+    expect(s.failure).toBeNull();
+  });
+
+  it('a held first fragment blames the copy only then: converted audio, or audio from the start, stays a mismatch', async () => {
+    const convert: PlanAudio = { source: { ...AAC_COPY.source, codec: 'truehd' }, action: { kind: 'convert', codec: 'aac', channels: 6, bitrateBps: 640_000, layout: '5.1' } };
+    const held: Behavior = { kind: 'held', untilMs: 12_000, audioFromMs: 10_100 };
+    const mismatch = { kind: 'restart_mismatch', class: 'stream', suspect: 'video', segment: 1, exclusion: { dimension: 'video' } };
+    const converted = stream([held, { kind: 'ok' }], { audio: convert });
+    expect((await converted.s.start(0)).ok).toBe(true);
+    expect(await converted.s.request(1)).toBe('ready');
+    expect(converted.s.failure).toMatchObject(mismatch);
+    expect(converted.runs).toHaveLength(2);
+    const fromStart = stream([{ kind: 'held', untilMs: 12_000, audioFromMs: 0 }, { kind: 'ok' }]);
+    expect((await fromStart.s.start(0)).ok).toBe(true);
+    expect(await fromStart.s.request(1)).toBe('ready');
+    expect(fromStart.s.failure).toMatchObject(mismatch);
+    const videoOnly = stream([held, { kind: 'ok' }], { audio: null });
+    expect((await videoOnly.s.start(0)).ok).toBe(true);
+    expect(await videoOnly.s.request(1)).toBe('ready');
+    expect(videoOnly.s.failure).toMatchObject(mismatch);
+  });
+
+  it('after a seek a copied track starts one block after the keyframe: that is not late, the mismatch is retried', async () => {
+    // -ss 6.135, the first audio block 256 ms after the keyframe at 6 s; the fragment runs across B₂ = 8 s.
+    const { s, runs } = stream([{ kind: 'held', untilMs: 10_000, audioFromMs: 6256 }, { kind: 'ok' }]);
+    expect((await s.start(2)).ok).toBe(true);
+    expect(await s.request(2)).toBe('ready');
+    expect(runs.map((r) => r.seek)).toEqual([6.135, 4.135]);
+    expect(s.failure).toMatchObject({ kind: 'restart_mismatch', class: 'stream', suspect: 'video', segment: 2, terminal: false });
+    expect(s.terminal).toBe(false);
+  });
+
+  it('a retry one keyframe earlier whose first fragment is still held: any audio after its keyframe is late', async () => {
+    // First run as above (256 ms after the keyframe: retried). The retry, from 4 s, holds 4, 6 and 8 s with
+    // the audio 500 ms after its keyframe: under the 1 s of a first attempt, late on a retry.
+    const { s, runs } = stream([
+      { kind: 'held', untilMs: 10_000, audioFromMs: 6256 },
+      { kind: 'held', untilMs: 10_000, audioFromMs: 4500 },
+    ]);
+    expect((await s.start(2)).ok).toBe(true);
+    expect(await s.request(2)).toBe('failed');
+    expect(runs.map((r) => r.seek)).toEqual([6.135, 4.135]);
+    expect(s.failure).toMatchObject({ kind: 'audio_starts_late', class: 'format', segment: 2, terminal: true, exclusion: LATE_COPY });
+  });
+
+  it('an init that cannot be written fails the start, also on the retry: no start without an init on disk', async () => {
+    const { s, runs } = stream([{ kind: 'ok' }]);
+    // A directory where the init's temporary file goes: the write fails with EISDIR.
+    await mkdir(`${s.initPath()}.part`, { recursive: true });
+    expect(failureOf(await s.start(0))).toMatchObject({ kind: 'io_error', terminal: true });
+    expect(runs).toHaveLength(2);
+    expect(existsSync(s.initPath())).toBe(false);
+  });
+
+  it('the start waits for the first fragment: a run that fails before it is retried, and the start answers for the retry', async () => {
+    const bad: Behavior = { kind: 'exit', after: 0, stderr: '[matroska,webm @ x] Invalid data found when processing input\n' };
+    const recovered = stream([bad, { kind: 'ok' }]);
+    expect((await recovered.s.start(0)).ok).toBe(true);
+    expect(recovered.runs).toHaveLength(2);
+    const dead = stream([bad, bad]);
+    expect(failureOf(await dead.s.start(0))).toMatchObject({ kind: 'process_exit', stderrClass: 'demux', terminal: true });
   });
 
   it('infrastructure faults carry no exclusion: a missing ffmpeg is process_exit without exit code or signal', async () => {

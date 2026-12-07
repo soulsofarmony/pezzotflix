@@ -580,7 +580,10 @@ export interface StreamHandle extends StreamRef {
  * - restart_mismatch: a restart's first kept keyframe is more than 1 ms from Bₖ (ADR 0003 D4);
  * - init_mismatch: a restart's init segment differs from the first one (ADR 0003 D4, t1);
  * - aac_channel_config: the AAC encoder wrote channelConfiguration 0 (PCE) in the esds (ADR 0003 D11);
- * - no_output: no init segment within the start timeout;
+ * - audio_starts_late: the copied audio track has no packet until after a segment boundary, so the muxer
+ *   kept the run's first fragment open across it, or past the size ffmpeg can write on a pipe (ADR 0003 D4,
+ *   note of 2026-12-07);
+ * - no_output: no init segment and first fragment within the start timeout;
  * - file_unavailable: root offline, file missing, or size/mtime differ from the plan;
  * - io_error: a scratch or cache write failed (quota, disk).
  */
@@ -589,6 +592,7 @@ export type StreamFailureKind =
   | 'restart_mismatch'
   | 'init_mismatch'
   | 'aac_channel_config'
+  | 'audio_starts_late'
   | 'no_output'
   | 'file_unavailable'
   | 'io_error';
