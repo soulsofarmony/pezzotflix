@@ -14,15 +14,18 @@ Il percorso verso il TV ha due salti radio: modem → ripetitore TP‑Link (stes
 
 | Misura sul TV (2026-12-07, 5 GHz) | Risultato |
 |---|---|
-| UDP dal server a 100 Mb/s | arriva tutto, stabile secondo per secondo; tetto circa 150 Mb/s |
-| 1 connessione TCP | 17–27 Mb/s medi, con secondi vicino a zero; a tratti 50–60, a tratti 8 |
-| 2 connessioni TCP | 53 Mb/s |
-| 4 connessioni TCP | 52–64 Mb/s |
-| 8 connessioni TCP | 63–68 Mb/s, mai sotto 24 |
+| UDP dal server a 100 Mb/s | arriva tutto, stabile secondo per secondo; tetto circa 130 Mb/s |
+| 1 connessione TCP | 16–25 Mb/s medi, con secondi vicino a zero; a tratti 46–56, a tratti 7 |
+| 2 connessioni TCP | 49 Mb/s |
+| 4 connessioni TCP | 48–59 Mb/s |
+| 8 connessioni TCP | 58–63 Mb/s, mai sotto 22 |
 | Segmenti ritrasmessi dal server (contatori di Windows) | 0,9–1,4% |
 | Ping al ripetitore durante un download lento, pacchetti da 60 KB | 9 ms: la tratta modem → ripetitore è libera |
 | Ping al TV durante lo stesso download | 100 ms medi, punte di 400–2000: la coda si forma sull'ultimo salto |
 
+- **Correzione (sera del 2026-12-07):** lo script di misura sul TV campionava ogni 1,08–1,16 s, non ogni secondo, e le portate venivano calcolate come se fosse un secondo. Tutte le portate per secondo scritte durante la giornata erano quindi gonfiate dell'8–12 %.
+  - La tabella qui sopra, quelle del powerline e le righe che le citano sono corrette. Le altre portate di questa pagina ("Cosa non era", "Verifica sul TV") vanno lette più basse di circa l'8 %, e i tempi per i primi 100 MiB più lunghi di altrettanto. I confronti fra una prova e l'altra restano validi.
+  - Dalla sera lo script legge l'ora da `/proc/uptime`, al centesimo.
 - Il mittente TCP verso il TV è **Windows**, non il container: il proxy delle porte di Docker Desktop chiude la connessione sull'host. Algoritmo di congestione: CUBIC, che a ogni perdita taglia la velocità.
 - Lo stato del collegamento cambia da solo nel giro di minuti: le prove A/B vanno alternate più volte, una misura sola inganna.
 
@@ -106,26 +109,38 @@ Il proprietario ha provato i film più pesanti con la 0.3.0 sul Wi‑Fi: bene fi
 
 | Misura sul TV, via powerline | Risultato |
 |---|---|
-| 1 connessione TCP (due giri) | 64 e 60 Mb/s medi, minimo 52 |
-| 4, 6, 8 connessioni TCP | 63, 60, 63 Mb/s medi, minimo 56 |
-| UDP inviato a 70, 90, 120 Mb/s | ne arrivano 65–67 |
+| 1 connessione TCP (due giri) | 55 e 53 Mb/s medi, minimo 46 |
+| 4, 6, 8 connessioni TCP | 56, 54, 56 Mb/s medi, minimo 50 |
+| UDP inviato a 70, 90, 120 Mb/s | ne arrivano circa 60 |
 | Ping a riposo, e sotto carico | 5 ms, 31 ms medi |
 
-- **Dopo il cambio del cavo Ethernet** (stessa sera): invariato, 57–59 Mb/s in TCP con 1, 4 e 8 connessioni, 66–67 in UDP. Il limite è la tratta sulla rete elettrica, non il cavo.
-- **Lettura:** il powerline ha un tetto di circa 65 Mb/s, uguale con una connessione o con otto, e lo tiene senza buchi. Il Wi‑Fi a due salti ha un tetto più alto (circa 150 in UDP), ma in TCP dà 52–68 Mb/s irregolari.
+- **Dopo il cambio del cavo Ethernet** (stessa sera): invariato, 53–54 Mb/s in TCP con 1, 4 e 8 connessioni, circa 60 in UDP. Il limite è la tratta sulla rete elettrica, non il cavo.
+- **Lettura:** il powerline ha un tetto di circa 60 Mb/s (53–56 in TCP), uguale con una connessione o con otto, e lo tiene senza buchi. Il Wi‑Fi a due salti ha un tetto più alto (circa 130 in UDP), ma in TCP dà 48–63 Mb/s irregolari.
 - **Portata media dei film** (ffprobe sui file della libreria):
 
-| Film | Mb/s medi | Con il powerline |
-|---|---|---|
-| C'era una volta il West | 27 | sì |
-| La classe operaia va in paradiso, La cosa | 36 | sì |
-| Arancia meccanica | 55 | sì, con poco margine |
-| Apocalypse Now (Final Cut) | 60 | al limite |
-| Mulholland Drive | 76 | no |
-| Requiem for a Dream, Il settimo sigillo | 80–81 | no |
-| The Lighthouse | 92 | no |
+| Film | Mb/s medi | Con il powerline | Con la nuova configurazione |
+|---|---|---|---|
+| C'era una volta il West | 27 | sì | sì |
+| La classe operaia va in paradiso, La cosa | 36 | sì | sì |
+| Arancia meccanica | 55 | al limite | sì |
+| Apocalypse Now (Final Cut) | 60 | no | sì |
+| Mulholland Drive | 76 | no | sì |
+| Requiem for a Dream, Il settimo sigillo | 80–81 | no | sì, con poco margine |
+| The Lighthouse | 92 | no | al limite |
 
-- Il TV ha nel kernel i driver per gli adattatori USB–Ethernet gigabit (`CONFIG_USB_RTL8152`, `CONFIG_USB_NET_AX88179_178A`); nessuno è stato provato. La velocità della porta di rete del TV non si legge senza root.
+- **Nuova configurazione del proprietario** (stessa sera, sempre su `eth0`; cosa sia cambiato non è annotato):
+
+| Misura sul TV, ora da `/proc/uptime` | Risultato |
+|---|---|
+| 1 connessione TCP | 98,7 Mb/s medi, minimo 97,8 |
+| 6 connessioni TCP | 98,7 Mb/s medi, minimo 97,6 |
+| UDP inviato a 80 e a 95 Mb/s | arriva tutto |
+| UDP inviato a 130 Mb/s | ne arrivano 99 |
+| Ping a riposo | 4 ms |
+
+  - Il tetto ora è un **collegamento Ethernet a 100 Mb/s** nel percorso: la portata è piatta e uguale in TCP e in UDP. Con ogni probabilità è la porta di rete del TV, ma la sua velocità non si legge senza root; potrebbe essere anche la porta di un adattatore, uno switch o un cavo a due coppie. Tolte le intestazioni restano circa 94 Mb/s di film.
+  - "The Lighthouse" chiede 92 Mb/s medi: le scene sopra la media svuotano il buffer da 100 MiB. Non provato con il film.
+- Il TV ha nel kernel i driver per gli adattatori USB–Ethernet gigabit (`CONFIG_USB_RTL8152`, `CONFIG_USB_NET_AX88179_178A`); nessuno è stato provato. Sono la strada per superare i 100 Mb/s, se il limite è la porta del TV.
 
 ## In sospeso
 

@@ -2226,7 +2226,7 @@ Il client non ha una preferenza audio: dichiara cosa la TV sa fare, e il motore 
   - 100 MiB sono circa 43 s del sample tipico (19,6 Mb/s), 14 s a 60 Mb/s e 6,5 s ai 128 Mb/s di picco di un remux UHD.
 - **Caricamento su più connessioni** (decisione del 2026-12-07, [diario](../journal/2026-12-07-tv-buffering-tcp.md)):
   - il file in Direct Play e i segmenti HLS si scaricano con richieste `Range` da 2 MiB, sei in parallelo, ognuna su una sua connessione TCP (`ParallelRangeDataSource`, davanti a `OkHttpDataSource`); in memoria restano al più 12 MiB;
-  - perché: sul Wi‑Fi del TV, due salti radio con circa l'1% di segmenti persi, una connessione sola porta 17–27 Mb/s con secondi vicino a zero, mentre da due a otto connessioni ne portano 52–68. La capacità radio c'è: 100 Mb/s in UDP arrivano interi;
+  - perché: sul Wi‑Fi del TV, due salti radio con circa l'1% di segmenti persi, una connessione sola porta 16–25 Mb/s con secondi vicino a zero, mentre da due a otto connessioni ne portano 48–63 (valori corretti la sera del 2026-12-07: i primi erano gonfiati dell'8 % dal metodo di misura). La capacità radio c'è: 100 Mb/s in UDP arrivano interi;
   - playlist, init, sottotitoli, trickplay e immagini restano su una richiesta sola. Un sottotitolo in estrazione è una risposta senza lunghezza, e un `Range` lo romperebbe;
   - se il server ignora il `Range`, il client continua con una richiesta sola. Gli errori HTTP arrivano al player con lo stesso tipo di prima, quindi la tabella dei fallimenti qui sotto non cambia;
   - alternativa scartata come unica misura: BBR sul server. Su Linux è una riga, ma sul PC di oggi il mittente è Windows (il proxy di Docker Desktop) e serve un cambio di sistema; resta utile per browser e iPad.
