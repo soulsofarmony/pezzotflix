@@ -358,6 +358,83 @@ describe('provider fingerprint (ADR 0007 point 9)', () => {
   });
 });
 
+describe('image policy (ADR 0007 point 3)', () => {
+  const tmdbBackdrop = (x: Setup, id: string) => cat(x).listArtwork(id).find((a) => a.source === 'tmdb' && a.type === 'backdrop');
+  const recorded = (x: Setup) => one<{ response: string } | undefined>(x, "SELECT response FROM provider_cache WHERE provider = 'registry' AND cache_key = 'image-policy'")?.response;
+
+  /** As an earlier version left the database: its own policy, and the backdrop that policy chose. */
+  async function olderVersion(): Promise<{ s1: Setup; film: string; loner: string }> {
+    const s1 = await setup();
+    const film = wdMovie(s1);
+    const loner = cat(s1).upsertWork({ kind: 'movie', editionLabel: null, externalIds: {}, fields: [{ source: 'filename', fetchedAt: 0, values: { title: 'nessuno' } }] }).itemId;
+    await s1.runner.drain();
+    s1.db.$client
+      .prepare("INSERT INTO provider_cache (provider, cache_key, response, fetched_at) VALUES ('registry', 'image-policy', '\"1\"', 0) ON CONFLICT(provider, cache_key) DO UPDATE SET response = excluded.response")
+      .run();
+    s1.db.$client.prepare("UPDATE artwork SET remote_ref = '/backdropIT.jpg', language = 'it' WHERE item_id = ? AND source = 'tmdb' AND type = 'backdrop'").run(film);
+    s1.clock.advance(60_000);
+    return { s1, film, loner };
+  }
+
+  it('a start with a new image choice enriches the works with TMDB data once more: their images follow it', async () => {
+    const { s1, film, loner } = await olderVersion();
+    s = s1;
+    const s2 = await setup({ reuse: s1 }); // restart with this version's choice
+    await sweep(s2);
+    // Only works with TMDB data have images to pick again.
+    expect([enrichState(s2, film), enrichState(s2, loner)]).toEqual(['queued', 'done']);
+    await s2.runner.drain();
+    const now = tmdbBackdrop(s2, film);
+    expect([now?.remoteRef, now?.language]).toEqual(['/backdrop.jpg', null]);
+    expect(existsSync(join(s2.config.artworkDir, now?.localPath ?? ''))).toBe(true);
+    await sweep(s2);
+    expect(enrichState(s2, film)).toBe('done'); // once, not at every sweep of this start
+    s2.clock.advance(60_000);
+    const s3 = await setup({ reuse: s1 }); // restart, same choice
+    await sweep(s3);
+    expect(enrichState(s3, film)).toBe('done');
+  });
+
+  it('a database from before the policy was recorded counts as changed', async () => {
+    const { s1, film } = await olderVersion();
+    s = s1;
+    s1.db.$client.prepare("DELETE FROM provider_cache WHERE provider = 'registry' AND cache_key = 'image-policy'").run();
+    const s2 = await setup({ reuse: s1 });
+    await sweep(s2);
+    expect(enrichState(s2, film)).toBe('queued');
+  });
+
+  it('the change is recorded by the sweep that queued the works, not by the start: a start that stops before it loses nothing', async () => {
+    const { s1, film } = await olderVersion();
+    s = s1;
+    const s2 = await setup({ reuse: s1 }); // started, then stopped before the job runner (no sweep)
+    expect(recorded(s2)).toBe('"1"');
+    s2.clock.advance(60_000);
+    const s3 = await setup({ reuse: s1 });
+    await sweep(s3);
+    expect(enrichState(s3, film)).toBe('queued');
+    expect(recorded(s3)).not.toBe('"1"');
+  });
+
+  it.each([
+    ['without a TMDB token', { tmdb: false }],
+    ['with a refused token', { env: { TMDB_READ_TOKEN: 'wrong-token-value-123456' } }],
+  ])('a start %s leaves the change to the next start with TMDB', async (_name, opts) => {
+    const { s1, film } = await olderVersion();
+    s = s1;
+    const s2 = await setup({ reuse: s1, ...opts });
+    await sweep(s2);
+    await s2.runner.drain();
+    expect(recorded(s2)).toBe('"1"');
+    s2.clock.advance(60_000);
+    const s3 = await setup({ reuse: s1 });
+    await sweep(s3);
+    expect(enrichState(s3, film)).toBe('queued');
+    await s3.runner.drain();
+    expect(tmdbBackdrop(s3, film)?.remoteRef).toBe('/backdrop.jpg');
+  });
+});
+
 describe('M5: providers of GetServerInfo', () => {
   async function providers(x: Setup) {
     const ctx = { config: x.config, db: x.db, log, ports: x.comp.ports, now: x.clock.now } as ModuleContext;

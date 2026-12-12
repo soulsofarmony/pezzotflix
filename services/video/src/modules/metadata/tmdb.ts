@@ -200,9 +200,20 @@ export function workCandidate(w: TmdbWork, lang: string): MetadataCandidate {
   };
 }
 
-/** Best image of a type: language it → null → en (ADR 0007 point 3), then votes, then width. */
+/**
+ * Version of bestImage's choice. Bump it when the choice changes: at the next start every work with
+ * TMDB data is enriched again, so the images already stored follow the new order (refresh sweep).
+ */
+export const TMDB_IMAGE_POLICY = '2';
+
+/**
+ * Best image of a type by language (ADR 0007 point 3), then votes, then width. Posters and logos
+ * carry the title: it → null → en. A backdrop lies under the title or its logo, and on TMDB a
+ * backdrop with a language has the title drawn on it: the one without text first, null → it → en.
+ */
 export function bestImage(images: readonly TmdbImage[], type: TmdbImage['type'], lang: string): TmdbImage | null {
-  const order = [langBase(lang), null, 'en'];
+  const base = langBase(lang);
+  const order = type === 'backdrop' ? [null, base, 'en'] : [base, null, 'en'];
   const rank = (i: TmdbImage) => {
     const k = order.indexOf(i.lang);
     return k < 0 ? order.length : k;

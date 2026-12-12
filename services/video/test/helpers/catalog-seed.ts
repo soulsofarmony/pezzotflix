@@ -70,10 +70,10 @@ export function seedCase(
   return id;
 }
 
-export function seedArtwork(db: Db, itemId: string, type: string, localPath: string, opts: { language?: string | null; selected?: boolean; source?: string } = {}): void {
+export function seedArtwork(db: Db, itemId: string, type: string, localPath: string, opts: { language?: string | null; selected?: boolean; source?: string; fetchedAt?: number } = {}): void {
   db.$client
-    .prepare('INSERT INTO artwork (id, item_id, type, language, source, local_path, selected, fetched_at) VALUES (?, ?, ?, ?, ?, ?, ?, 0)')
-    .run(newId(), itemId, type, opts.language ?? null, opts.source ?? 'wikidata', localPath, opts.selected ? 1 : 0);
+    .prepare('INSERT INTO artwork (id, item_id, type, language, source, local_path, selected, fetched_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(newId(), itemId, type, opts.language ?? null, opts.source ?? 'wikidata', localPath, opts.selected ? 1 : 0, opts.fetchedAt ?? 0);
 }
 
 /** A stored candidate as the identifier writes it (StoredCandidate). */

@@ -264,6 +264,9 @@ describe('without a ProfileStatePort (profiles arrive in F1b)', () => {
     seedArtwork(db, lib.dune, 'poster', 'aa/aaaaaaaaaaaaaaa1/original.webp', { language: 'en' });
     seedArtwork(db, lib.dune, 'poster', 'aa/aaaaaaaaaaaaaaa2/original.webp', { language: 'it' });
     seedArtwork(db, lib.dune, 'backdrop', 'bb/bbbbbbbbbbbbbbb1/original.webp', { language: null, source: 'tmdb' });
+    seedArtwork(db, lib.dune, 'backdrop', 'bb/bbbbbbbbbbbbbbb2/original.webp', { language: null, source: 'wikidata', fetchedAt: 5 });
+    seedArtwork(db, lib.dune, 'logo', 'cc/ccccccccccccccc1/original.webp', { language: null, source: 'wikidata', fetchedAt: 5 });
+    seedArtwork(db, lib.dune, 'logo', 'cc/ccccccccccccccc2/original.webp', { language: 'en', source: 'tmdb' });
     db.$client.prepare("INSERT INTO item_field (item_id, field, source, value, fetched_at) VALUES (?, 'overview', 'tmdb', ?, ?)").run(lib.dune, JSON.stringify('Paul Atreides…'), h.clock.now);
     db.$client.prepare("INSERT INTO item_field (item_id, field, source, value, fetched_at) VALUES (?, 'genres', 'wikidata', ?, ?)").run(lib.dune, JSON.stringify(['fantascienza', 'avventura']), h.clock.now);
     db.$client.prepare("INSERT INTO person (id, name, source) VALUES ('p-dv', 'Denis Villeneuve', 'wikidata'), ('p-tc', 'Timothée Chalamet', 'wikidata')").run();
@@ -282,7 +285,8 @@ describe('without a ProfileStatePort (profiles arrive in F1b)', () => {
     ]);
     expect(body.images.map((i: { type: string; url: string }) => [i.type, i.url])).toEqual([
       ['poster', '/video/media/images/aaaaaaaaaaaaaaa2'], // it before en (ADR 0007 point 3)
-      ['backdrop', '/video/media/images/bbbbbbbbbbbbbbb1'],
+      ['backdrop', '/video/media/images/bbbbbbbbbbbbbbb1'], // TMDB's, though Wikidata's picture is newer
+      ['logo', '/video/media/images/ccccccccccccccc1'], // other types: the language first
     ]);
     expect(body.externalIds).toEqual({ wikidata: 'Q63985561' });
     expect(body.attributions).toEqual([TMDB_NOTICE, WIKIDATA_NOTICE]);

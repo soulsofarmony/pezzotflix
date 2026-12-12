@@ -14,13 +14,14 @@ import { createHostGate, type FetchFn, type HttpDeps } from './http.ts';
 import { type Clock, realClock } from './limiter.ts';
 import { createMaintenance, EXPIRE_JOB, PURGE_JOB, WIKIDATA_REFRESH_MS } from './maintenance.ts';
 import { createRegistry } from './registry.ts';
-import { createTmdb, type TmdbAdapter } from './tmdb.ts';
+import { createTmdb, TMDB_IMAGE_POLICY, type TmdbAdapter } from './tmdb.ts';
 import { DAY_MS, type ProviderAdapter } from './types.ts';
 import { createWikidata } from './wikidata.ts';
 
 export const SERVICE_VERSION = '0.1';
 export const WIKIMEDIA_HOSTS = /^(?:[a-z0-9-]+\.)*wikimedia\.org$/;
 const FINGERPRINT_KEY = 'providers';
+const IMAGE_POLICY_KEY = 'image-policy';
 
 export interface MetadataModuleOptions {
   /** Tests pass a fake; production uses the global fetch (undici, keep-alive per host). */
@@ -72,6 +73,8 @@ export function metadataModule(options: MetadataModuleOptions = {}): ModuleFacto
     const registry = createRegistry(adapters);
     const store = createArtworkStore({ artworkDir: config.artworkDir, cacheDir: config.cacheDir, log, now });
     let providersChanged = false;
+    let imagePolicyChanged = false;
+    let imagePolicyRecorded = false;
     const tmdbRefreshAfterMs = config.TMDB_REFRESH_AFTER_DAYS * DAY_MS;
     const enricher = createEnricher({
       catalog: () => ports.catalogWrite,
@@ -102,6 +105,8 @@ export function metadataModule(options: MetadataModuleOptions = {}): ModuleFacto
       tmdbMaxAgeMs: config.TMDB_MAX_AGE_DAYS * DAY_MS,
       startedAt: now(),
       providersChanged: () => providersChanged,
+      imagePolicyChanged: () => imagePolicyChanged,
+      imagePolicyApplied: () => recordImagePolicy(),
     });
 
     /** ADR 0007 point 9: the set of usable providers, compared with the previous start. */
@@ -115,6 +120,26 @@ export function metadataModule(options: MetadataModuleOptions = {}): ModuleFacto
       providersChanged = previous !== current;
       if (providersChanged) cache.put('registry', FINGERPRINT_KEY, current, now());
       if (providersChanged && previous !== null) log.info({ previous, current }, 'metadata providers changed: works without values of a new provider are enriched again');
+    }
+
+    /**
+     * The image choice of this version against the one last applied. A database written before the
+     * policy was recorded has no value and counts as changed: its works get their images picked again.
+     */
+    function checkImagePolicy(): void {
+      const previous = cache.get<string>('registry', IMAGE_POLICY_KEY, Number.MAX_SAFE_INTEGER, now())?.value ?? null;
+      imagePolicyChanged = previous !== TMDB_IMAGE_POLICY;
+      if (imagePolicyChanged && previous !== null) log.info({ previous, current: TMDB_IMAGE_POLICY }, 'image choice changed: works with TMDB data are enriched again');
+    }
+
+    /**
+     * Recorded only once a sweep has queued the works, with TMDB active: a start that stops before
+     * its sweep, or runs without a usable token, leaves the change to the next start.
+     */
+    function recordImagePolicy(): void {
+      if (imagePolicyRecorded) return;
+      cache.put('registry', IMAGE_POLICY_KEY, TMDB_IMAGE_POLICY, now());
+      imagePolicyRecorded = true;
     }
 
     async function getImage(req: FastifyRequest, reply: FastifyReply) {
@@ -155,6 +180,7 @@ export function metadataModule(options: MetadataModuleOptions = {}): ModuleFacto
         }
         await store.cleanTemp().catch((err: unknown) => log.warn({ err: (err as Error)?.message }, 'artwork temp cleanup failed'));
         checkFingerprint();
+        checkImagePolicy();
         log.info({ providers: registry.status().map((p) => ({ provider: p.provider, state: p.state })) }, 'metadata providers');
       },
     };

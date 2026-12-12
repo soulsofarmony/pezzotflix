@@ -2,7 +2,8 @@
 // - Refresh sweep (daily and at start): works never enriched, with TMDB data due for refresh
 //   (TMDB_REFRESH_AFTER_DAYS plus a per-item jitter) or Wikidata values older than 180 days, and,
 //   when the set of active providers changed at this start (the fingerprint) and TMDB is active,
-//   works without TMDB values: the backfill when the token appears (ADR 0007 point 9).
+//   works without TMDB values: the backfill when the token appears (ADR 0007 point 9). When the
+//   image choice changed with this version (TMDB_IMAGE_POLICY), works with TMDB data once more.
 // - ExpireProviderValues (daily job): TMDB values, credits and artwork past TMDB_MAX_AGE_DAYS less a
 //   2-day margin, the TMDB candidates of identification cases and the stale provider_cache rows.
 // - PurgeProviderData(tmdb) (job, at start with TMDB_PURGE): every TMDB value, credit, artwork file,
@@ -55,6 +56,10 @@ export interface MaintenanceDeps {
   startedAt: number;
   /** True when the active providers differ from the previous start (ADR 0007 point 9). */
   providersChanged: () => boolean;
+  /** True when the image choice differs from the one last applied: stored images are picked again. */
+  imagePolicyChanged: () => boolean;
+  /** A sweep with TMDB active has queued the works of a changed image choice: it can be recorded. */
+  imagePolicyApplied: () => void;
 }
 
 export function createMaintenance(deps: MaintenanceDeps) {
@@ -78,11 +83,14 @@ export function createMaintenance(deps: MaintenanceDeps) {
         job.state === 'failed' ||
         (tmdb && w.tmdbFetchedAt !== null && t - w.tmdbFetchedAt > deps.tmdbRefreshAfterMs + jitter) ||
         (tmdb && w.tmdbFetchedAt === null && deps.providersChanged() && job.updatedAt < deps.startedAt) ||
+        (tmdb && w.tmdbFetchedAt !== null && deps.imagePolicyChanged() && job.updatedAt < deps.startedAt) ||
         (wikidata && w.wikidataFetchedAt !== null && t - w.wikidataFetchedAt > WIKIDATA_REFRESH_MS + jitter);
       if (!due) continue;
       const payload: MetadataEnrichPayload = { itemId: w.itemId };
       if (deps.jobs().enqueue({ type: JOB_TYPES.metadataEnrich, payload, priority: REFRESH_PRIORITY, idempotencyKey: `enrich:${w.itemId}` })) n++;
     }
+    // Jobs are durable: from here a restart loses nothing of a changed image choice.
+    if (tmdb && deps.imagePolicyChanged()) deps.imagePolicyApplied();
     if (n) log.info({ queued: n }, 'metadata refresh queued');
     return n;
   }

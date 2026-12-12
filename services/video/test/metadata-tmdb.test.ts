@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { closeDb, type Db, openDb } from '../src/db/index.ts';
 import { createProviderCache } from '../src/modules/metadata/cache.ts';
 import { createHostGate, type HttpDeps } from '../src/modules/metadata/http.ts';
-import { bestImage, createTmdb, parseConfiguration, parseWork, sizesFor, type TmdbAdapter, workDetails } from '../src/modules/metadata/tmdb.ts';
+import { bestImage, createTmdb, parseConfiguration, parseWork, sizesFor, type TmdbAdapter, type TmdbImage, workDetails } from '../src/modules/metadata/tmdb.ts';
 import { type FakeClock, type FakeFetch, fakeClock, fakeFetch } from './helpers/metadata-fetch.ts';
 import { MOVIE, SHOW, tmdbRoutes, TOKEN } from './helpers/tmdb-synthetic.ts';
 
@@ -45,6 +45,16 @@ describe('mapping (pure)', () => {
     expect(bestImage(w.images.filter((i) => i.lang !== 'it'), 'poster', LANG)?.path).toBe('/posterNULL.jpg');
     expect(bestImage(w.images, 'logo', LANG)?.path).toBe('/logoEN.png');
     expect(w.images.some((i) => i.path.endsWith('.svg'))).toBe(false);
+  });
+
+  it('backdrops: the one without text first (null → it → en), whatever the votes', () => {
+    const img = (path: string, lang: string | null, votes: number): TmdbImage => ({ type: 'backdrop', path, lang, w: 3840, h: 2160, votes });
+    const backdrops = [img('/titledIT.jpg', 'it', 9), img('/titledEN.jpg', 'en', 9), img('/plain.jpg', null, 1), img('/plainBest.jpg', null, 5)];
+    expect(bestImage(backdrops, 'backdrop', LANG)?.path).toBe('/plainBest.jpg');
+    expect(bestImage(backdrops.filter((i) => i.lang !== null), 'backdrop', LANG)?.path).toBe('/titledIT.jpg');
+    expect(bestImage(backdrops.filter((i) => i.lang === 'en'), 'backdrop', LANG)?.path).toBe('/titledEN.jpg');
+    // Posters keep the Italian one first: the title on them is wanted.
+    expect(bestImage(backdrops.map((i) => ({ ...i, type: 'poster' as const })), 'poster', LANG)?.path).toBe('/titledIT.jpg');
   });
 
   it('keeps only the asked translations, credits in billing order, directors from the crew', () => {

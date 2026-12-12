@@ -9,7 +9,7 @@ export interface CacheHit<T> {
   fetchedAt: number;
 }
 
-/** 'registry' holds the module's own small state (the provider fingerprint); it never expires. */
+/** 'registry' holds the module's own small state (provider fingerprint, image policy); it never expires. */
 export type CacheOwner = MetadataProviderName | 'registry';
 
 export interface ProviderCache {

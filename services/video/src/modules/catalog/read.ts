@@ -102,6 +102,14 @@ export function imageRef(type: ImageRef['type'], key: string): ImageRef {
 
 /** Artwork language order of ADR 0007 point 3: it → none → en → others. */
 const langRank = (l: string | null): number => (l === 'it' || l === 'ita' ? 0 : l === null ? 1 : l === 'en' || l === 'eng' ? 2 : 3);
+/** Wikidata's image stands in when no other source has one (ADR 0007 point 3): it never wins a tie. */
+const sourceRank = (s: string): number => (s === 'wikidata' ? 1 : 0);
+/**
+ * Order among the rows of one (item, type), best first. A backdrop's language says only whether it
+ * has text on it, and Wikidata's (P18, any picture of the work) has none: the source counts first.
+ */
+const artworkRank = (r: { type: string; language: string | null; source: string }): [number, number] =>
+  r.type === 'backdrop' ? [sourceRank(r.source), langRank(r.language)] : [langRank(r.language), sourceRank(r.source)];
 
 const ARTWORK_ORDER: readonly ImageRef['type'][] = ['poster', 'backdrop', 'logo', 'still', 'thumbnail'];
 
@@ -257,7 +265,7 @@ export function createCatalogReader({ db, now, tmdbMaxAgeMs, profileState, repla
      WHERE i.id IN (SELECT value FROM json_each(?)) AND i.kind IN ('episode', 'season')`,
   );
   const artworkOf = prep(
-    `SELECT item_id AS itemId, type, local_path AS localPath, language, selected, fetched_at AS fetchedAt
+    `SELECT item_id AS itemId, type, local_path AS localPath, language, source, selected, fetched_at AS fetchedAt
      FROM artwork WHERE item_id IN (SELECT value FROM json_each(?))`,
   );
   // Versions of an item and the files playback may use: a forgotten file is neither.
@@ -353,13 +361,15 @@ export function createCatalogReader({ db, now, tmdbMaxAgeMs, profileState, repla
       type: ImageRef['type'];
       localPath: string;
       language: string | null;
+      source: string;
       selected: number;
       fetchedAt: number;
     }[];
-    rows.sort((a, b) => b.selected - a.selected || langRank(a.language) - langRank(b.language) || b.fetchedAt - a.fetchedAt);
+    const ranked = rows.map((r) => ({ r, rank: artworkRank(r) }));
+    ranked.sort((a, b) => b.r.selected - a.r.selected || a.rank[0] - b.rank[0] || a.rank[1] - b.rank[1] || b.r.fetchedAt - a.r.fetchedAt);
     const out = new Map<string, ImageRef[]>();
     const taken = new Set<string>();
-    for (const r of rows) {
+    for (const { r } of ranked) {
       const key = imageKeyOf(r.localPath);
       if (!key || taken.has(`${r.itemId}\u0000${r.type}`)) continue;
       taken.add(`${r.itemId}\u0000${r.type}`);
