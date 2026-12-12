@@ -19,6 +19,9 @@ describe('player page', () => {
     await waitFor(() => expect(document.activeElement?.hasAttribute('data-phase')).toBe(true));
     // Script focus only: the surface is not a tab stop.
     expect((document.activeElement as HTMLElement).tabIndex).toBe(-1);
+    // The player has no Layout around it: the surface is the page's main landmark, with everything inside it.
+    expect(screen.getByRole('main')).toBe(document.activeElement);
+    expect(screen.getByRole('main').contains(screen.getByRole('heading', { level: 1 }))).toBe(true);
   });
 
   it('opened on an item the library replaced meanwhile (a stale card), plays the item that took its place', async () => {

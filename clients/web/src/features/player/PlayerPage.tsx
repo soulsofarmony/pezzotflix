@@ -46,7 +46,7 @@ export function PlayerPage(props: PlayerPageProps): ReactElement {
   const [itemId] = useState(() => services.removals.resolve(props.itemId) || props.itemId);
   const item = useItem(itemId);
   const videoRef = useRef<HTMLVideoElement>(null);
-  const rootRef = useRef<HTMLDivElement>(null);
+  const rootRef = useRef<HTMLElement>(null);
   const seekRef = useRef<HTMLInputElement>(null);
   const [panel, setPanel] = useState<Panel>(null);
   const [controlsVisible, setControlsVisible] = useState(true);
@@ -175,9 +175,10 @@ export function PlayerPage(props: PlayerPageProps): ReactElement {
   const previewMs = snap.phase === 'ready' && showControls ? (scrub ?? seekHover.hoverMs) : null;
 
   return (
-    // The player surface takes the keyboard shortcuts; every control in it is a native element.
-    // eslint-disable-next-line jsx-a11y-x/no-static-element-interactions
-    <div
+    // The player surface takes the keyboard shortcuts; every control in it is a native element. It is the
+    // page's main landmark: the player has no Layout around it.
+    // eslint-disable-next-line jsx-a11y-x/no-noninteractive-element-interactions
+    <main
       ref={rootRef}
       className={`${styles.player} ${showControls ? '' : styles.idle}`}
       // Focusable by script only: it takes the focus on open, so the shortcuts work before any control has it.
@@ -300,7 +301,7 @@ export function PlayerPage(props: PlayerPageProps): ReactElement {
       {panel === 'tracks' && snap.session && <TrackMenu snap={snap} controller={controller} versions={item.data?.versions ?? []} onClose={() => setPanel(null)} />}
       {panel === 'why' && snap.session && <WhyPanel snap={snap} itemId={itemId} versions={item.data?.versions ?? []} onClose={() => setPanel(null)} />}
       {panel === 'info' && <InfoPanel snap={snap} onClose={() => setPanel(null)} />}
-    </div>
+    </main>
   );
 }
 
