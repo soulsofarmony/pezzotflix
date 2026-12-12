@@ -3,6 +3,7 @@ import { useNavigate, useSearch } from '@tanstack/react-router';
 import { type ReactElement, useEffect, useId, useState } from 'react';
 import { useSearch as useSearchQuery } from '../../api/queries.ts';
 import { t } from '../../i18n/t.ts';
+import { Icon } from '../../ui/Icon.tsx';
 import { Empty, QueryFallback } from '../../ui/Status.tsx';
 import { CardGrid } from '../catalog/CardRow.tsx';
 import styles from '../catalog/catalog.module.css';
@@ -33,13 +34,13 @@ export function SearchPage(): ReactElement {
 
   return (
     <div className="page">
-      <h1 className="page-title">{t('search.title')}</h1>
-      <form role="search" className={styles.toolbar} onSubmit={(e) => e.preventDefault()}>
-        <label className="field" htmlFor={inputId} style={{ flex: '1 1 20rem' }}>
-          {t('search.label')}
+      <h1 className="visually-hidden">{t('search.title')}</h1>
+      <form role="search" className={styles.searchBar} onSubmit={(e) => e.preventDefault()}>
+        <label className={styles.searchField} htmlFor={inputId}>
+          <Icon name="search" size={28} />
+          <span className="visually-hidden">{t('search.label')}</span>
           <input
             id={inputId}
-            className="input"
             type="search"
             value={text}
             placeholder={t('search.placeholder')}
@@ -50,14 +51,9 @@ export function SearchPage(): ReactElement {
             autoFocus
           />
         </label>
-        <label className="field" htmlFor={kindId}>
+        <label className={styles.filter} htmlFor={kindId}>
           {t('search.kind')}
-          <select
-            id={kindId}
-            className="select"
-            value={search.kind ?? ''}
-            onChange={(e) => void navigate({ search: (prev) => ({ ...prev, kind: (e.target.value || undefined) as Kind | undefined }), replace: true })}
-          >
+          <select id={kindId} value={search.kind ?? ''} onChange={(e) => void navigate({ search: (prev) => ({ ...prev, kind: (e.target.value || undefined) as Kind | undefined }), replace: true })}>
             <option value="">{t('search.kind.any')}</option>
             {KINDS.map((k) => (
               <option key={k} value={k}>
@@ -67,7 +63,7 @@ export function SearchPage(): ReactElement {
           </select>
         </label>
       </form>
-      {!query && <p className="muted">{t('search.hint')}</p>}
+      {!query && <p className={styles.searchHint}>{t('search.hint')}</p>}
       {query && !results.data && <QueryFallback query={results} />}
       {query && results.isSuccess && (
         <p className="visually-hidden" role="status">

@@ -6,19 +6,33 @@
   box-sizing: border-box;
 }
 
+/*
+ * The whole interface is sized in rem, and the root size grows with the window: 16 px up to 1280 px wide, about
+ * 18 px at 1920 and 21 px at 2560, so a large monitor shows a larger interface and not a sea of small cards. On
+ * the root element rem is the browser's own font size, so the user's setting still scales everything.
+ */
+html {
+  font-size: clamp(1rem, 0.7rem + 0.375vw, 1.375rem);
+  scrollbar-color: #4d4d4d var(--color-bg);
+}
+
 html,
 body {
   margin: 0;
   background: var(--color-bg);
   color: var(--color-text);
   font-family: var(--font-sans);
-  font-size: 16px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
 }
 
 body {
   min-height: 100vh;
+}
+
+::selection {
+  background: var(--color-accent);
+  color: var(--color-accent-text);
 }
 
 a {
@@ -67,7 +81,7 @@ textarea {
 .skip-link {
   position: absolute;
   left: var(--space-4);
-  top: -3rem;
+  top: -4rem;
   z-index: 100;
   padding: var(--space-2) var(--space-4);
   background: var(--color-bg-raised);
@@ -82,30 +96,44 @@ textarea {
 .btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: var(--space-2);
-  padding: var(--space-2) var(--space-4);
-  border: 1px solid var(--color-border);
+  min-height: 2.5rem;
+  padding: var(--space-2) var(--space-5);
+  border: 0;
   border-radius: var(--radius-md);
-  background: var(--color-bg-raised);
-  color: var(--color-text);
+  background: var(--color-glass);
+  color: #fff;
   font-weight: 600;
+  line-height: 1.2;
   cursor: pointer;
   text-decoration: none;
-  transition: background var(--transition-fast);
+  white-space: nowrap;
+  transition:
+    background var(--transition-fast),
+    color var(--transition-fast);
 }
 
 .btn:hover:not(:disabled) {
-  background: var(--color-bg-hover);
+  background: var(--color-glass-hover);
 }
 
 .btn:disabled {
-  opacity: 0.55;
+  opacity: 0.5;
   cursor: default;
+}
+
+/* A toggle that is on (watchlist, watched): a light ring says so without words. */
+.btn[aria-pressed='true'] {
+  box-shadow: inset 0 0 0 2px rgb(255 255 255 / 0.75);
+}
+
+.btn[aria-pressed='true']:focus-visible {
+  box-shadow: var(--focus-ring);
 }
 
 .btn-primary {
   background: var(--color-accent);
-  border-color: var(--color-accent);
   color: var(--color-accent-text);
 }
 
@@ -114,32 +142,56 @@ textarea {
 }
 
 .btn-light {
-  background: var(--color-text);
-  border-color: var(--color-text);
-  color: #111;
+  background: #fff;
+  color: #000;
 }
 
 .btn-light:hover:not(:disabled) {
-  background: #fff;
+  background: rgb(255 255 255 / 0.75);
 }
 
 .btn-ghost {
+  padding-inline: var(--space-3);
   background: transparent;
-  border-color: transparent;
+  color: var(--color-text-muted);
+}
+
+.btn-ghost:hover:not(:disabled) {
+  background: rgb(255 255 255 / 0.1);
+  color: #fff;
+}
+
+/* The main action of a hero. */
+.btn-lg {
+  min-height: 3rem;
+  padding: var(--space-2) var(--space-6);
+  font-size: var(--text-lg);
+  font-weight: 700;
 }
 
 .input,
 .select {
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-elevated);
   min-height: 2.5rem;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid rgb(255 255 255 / 0.35);
+  border-radius: var(--radius-sm);
+  background: rgb(0 0 0 / 0.6);
+  transition: border-color var(--transition-fast);
+}
+
+.input:hover,
+.select:hover {
+  border-color: rgb(255 255 255 / 0.7);
 }
 
 .input:focus-visible,
 .select:focus-visible {
-  border-color: var(--color-focus);
+  border-color: #fff;
+  box-shadow: 0 0 0 1px #fff;
+}
+
+.select {
+  cursor: pointer;
 }
 
 .field {
@@ -156,6 +208,7 @@ textarea {
 
 .page-title {
   font-size: var(--text-xl);
+  font-weight: 700;
   margin-bottom: var(--space-5);
 }
 

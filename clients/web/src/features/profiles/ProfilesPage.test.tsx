@@ -120,6 +120,9 @@ describe('selected profile', () => {
       { profile: { id: 'p1', name: 'Simone', token: 'tok-p1' } },
     );
     expect(await screen.findByText('Simone', { selector: 'header a span' })).toBeTruthy();
+    // While a profile is being chosen the header offers no way into the library.
+    expect(screen.queryByRole('navigation')).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Cerca' })).toBeNull();
     await app.user.click(await screen.findByRole('button', { name: 'Gestisci profili' }));
     await app.user.click(screen.getByRole('button', { name: /Rinomina Simone/ }));
     const input = within(await screen.findByRole('dialog')).getByLabelText('Nome');

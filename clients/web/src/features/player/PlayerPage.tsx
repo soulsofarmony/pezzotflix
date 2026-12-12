@@ -32,6 +32,9 @@ const HIDE_CONTROLS_MS = 3_000;
 /** The seek bar's step: the preview snaps to it, so it shows the position a click would seek to. */
 const SEEK_STEP_MS = 1_000;
 
+/** part / whole as a number from 0 to 1 for the CSS of the bars; 0 while the whole is unknown. */
+const fraction = (part: number, whole: number): number => (whole > 0 ? Math.min(1, Math.max(0, part / whole)) : 0);
+
 export function PlayerPage(props: PlayerPageProps): ReactElement {
   const services = useServices();
   const navigate = useNavigate();
@@ -202,7 +205,7 @@ export function PlayerPage(props: PlayerPageProps): ReactElement {
 
       <div className={styles.top}>
         <button type="button" className={styles.iconButton} onClick={exit}>
-          <Icon name="back" />
+          <Icon name="arrowBack" size={32} />
           <span className="visually-hidden">{t('player.back')}</span>
         </button>
         <span className={styles.titleText} aria-hidden="true">
@@ -213,8 +216,9 @@ export function PlayerPage(props: PlayerPageProps): ReactElement {
       <div className={styles.bottom}>
         <div className={styles.seekRow}>
           <span className={styles.time}>{formatClock(position)}</span>
-          <div className={styles.seekWrap} {...seekHover.handlers}>
-            <div className={styles.buffered} style={{ width: duration ? `${Math.min(100, (snap.bufferedMs / duration) * 100)}%` : 0 }} />
+          <div className={styles.seekWrap} style={{ ['--played' as string]: fraction(position, duration), ['--buffered' as string]: fraction(snap.bufferedMs, duration) }} {...seekHover.handlers}>
+            {/* The bar itself: played, buffered and the rest. The range input over it is only the thumb. */}
+            <div className={styles.track} />
             {snap.session?.chapters.map((c) =>
               duration && c.startMs > 0 ? <span key={c.startMs} className={styles.chapterMark} style={{ left: `${(c.startMs / duration) * 100}%` }} title={c.title ?? undefined} /> : null,
             )}
@@ -244,20 +248,20 @@ export function PlayerPage(props: PlayerPageProps): ReactElement {
           <span className={styles.time}>{formatClock(duration)}</span>
         </div>
         <div className={styles.controls}>
-          <button type="button" className={styles.iconButton} onClick={() => controller.togglePlay()} disabled={snap.phase !== 'ready'}>
-            <Icon name={snap.playing ? 'pause' : 'play'} size={32} />
+          <button type="button" className={`${styles.iconButton} ${styles.playButton}`} onClick={() => controller.togglePlay()} disabled={snap.phase !== 'ready'}>
+            <Icon name={snap.playing ? 'pause' : 'play'} size={40} />
             <span className="visually-hidden">{snap.playing ? t('player.pause') : t('player.play')}</span>
           </button>
           <button type="button" className={styles.iconButton} onClick={() => controller.seekBy(-10_000)} disabled={snap.phase !== 'ready'}>
-            <Icon name="replay10" />
+            <Icon name="replay10" size={30} />
             <span className="visually-hidden">{t('player.back10')}</span>
           </button>
           <button type="button" className={styles.iconButton} onClick={() => controller.seekBy(10_000)} disabled={snap.phase !== 'ready'}>
-            <Icon name="forward10" />
+            <Icon name="forward10" size={30} />
             <span className="visually-hidden">{t('player.forward10')}</span>
           </button>
           <button type="button" className={styles.iconButton} onClick={() => controller.toggleMute()}>
-            <Icon name={snap.muted || snap.volume === 0 ? 'mute' : 'volume'} />
+            <Icon name={snap.muted || snap.volume === 0 ? 'mute' : 'volume'} size={30} />
             <span className="visually-hidden">{snap.muted ? t('player.unmute') : t('player.mute')}</span>
           </button>
           <input
@@ -269,6 +273,7 @@ export function PlayerPage(props: PlayerPageProps): ReactElement {
             value={snap.muted ? 0 : snap.volume}
             aria-label={t('player.volume')}
             aria-valuetext={`${Math.round((snap.muted ? 0 : snap.volume) * 100)}%`}
+            style={{ ['--level' as string]: snap.muted ? 0 : snap.volume }}
             onChange={(e) => controller.setVolume(Number(e.target.value))}
           />
           {snap.session && <span className={styles.mode}>{modeLabel(snap.session.mode)}</span>}
@@ -277,15 +282,15 @@ export function PlayerPage(props: PlayerPageProps): ReactElement {
             {t('player.why')}
           </button>
           <button type="button" className={styles.iconButton} onClick={() => setPanel(panel === 'info' ? null : 'info')} aria-expanded={panel === 'info'}>
-            <Icon name="info" />
+            <Icon name="info" size={28} />
             <span className="visually-hidden">{t('player.info')}</span>
           </button>
           <button type="button" className={styles.iconButton} onClick={() => setPanel(panel === 'tracks' ? null : 'tracks')} aria-expanded={panel === 'tracks'} disabled={!snap.session}>
-            <Icon name="subtitles" />
+            <Icon name="subtitles" size={30} />
             <span className="visually-hidden">{t('player.tracks')}</span>
           </button>
           <button type="button" className={styles.iconButton} onClick={toggleFullscreen}>
-            <Icon name={fullscreen ? 'exitFullscreen' : 'fullscreen'} />
+            <Icon name={fullscreen ? 'exitFullscreen' : 'fullscreen'} size={32} />
             <span className="visually-hidden">{fullscreen ? t('player.exitFullscreen') : t('player.fullscreen')}</span>
           </button>
         </div>

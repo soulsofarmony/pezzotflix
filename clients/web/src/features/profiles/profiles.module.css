@@ -1,21 +1,25 @@
+/* "Chi guarda?" fills the window under the header, its content in the middle. */
 .page {
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
   gap: var(--space-6);
-  padding: var(--space-8) var(--page-gutter);
+  min-height: calc(100vh - var(--header-height) - 8rem);
+  padding: var(--space-6) var(--page-gutter);
   text-align: center;
 }
 
 .title {
-  font-size: var(--text-2xl);
+  font-size: clamp(2rem, 3.5vw, 3.5rem);
+  font-weight: 500;
 }
 
 .list {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: var(--space-5);
+  gap: clamp(var(--space-4), 2vw, var(--space-6));
   margin: 0;
   padding: 0;
   list-style: none;
@@ -26,73 +30,124 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-2);
+  gap: var(--space-3);
+  padding: var(--space-1);
   border: 0;
   background: none;
-  color: var(--color-text-muted);
+  color: var(--color-text-faint);
   cursor: pointer;
-  border-radius: var(--radius-lg);
+  transition: color var(--transition-fast);
 }
 
 .profile:hover,
 .profile:focus-visible {
-  color: var(--color-text);
+  color: #fff;
+  box-shadow: none;
 }
 
 .profile:hover .avatar,
 .profile:focus-visible .avatar {
-  outline: 3px solid var(--color-text);
+  box-shadow: 0 0 0 0.2rem #fff;
 }
 
+/* The tile's side is its font size (Avatar.module.css). */
 .avatar {
+  font-size: clamp(6rem, 10vw, 10rem);
+  border-radius: var(--radius-md);
+  transition: box-shadow var(--transition-fast);
+}
+
+/* The "add" tile holds an icon and has no initial. */
+.add {
   display: grid;
   place-items: center;
-  width: 8rem;
-  height: 8rem;
-  border-radius: var(--radius-lg);
-  background: linear-gradient(150deg, hsl(var(--hue, 210) 60% 45%), hsl(calc(var(--hue, 210) + 50) 60% 25%));
-  color: #fff;
-  font-size: 3rem;
-  font-weight: 800;
+  width: 1em;
+  height: 1em;
+  background: transparent;
+  color: var(--color-text-faint);
 }
 
-/* Only on a profile's avatar: the "add" tile holds an icon and has no initial. */
-.avatar[data-initial]::before {
-  content: attr(data-initial);
+.add svg {
+  padding: 0.35rem;
+  border-radius: var(--radius-full);
+  background: var(--color-text-faint);
+  color: var(--color-bg);
+  transition: background var(--transition-fast);
 }
 
-.add {
-  background: var(--color-bg-raised);
-  color: var(--color-text-muted);
+.profile:hover .add,
+.profile:focus-visible .add {
+  background: rgb(255 255 255 / 0.1);
+}
+
+.profile:hover .add svg,
+.profile:focus-visible .add svg {
+  background: #fff;
 }
 
 .name {
-  font-size: var(--text-md);
-  font-weight: 600;
+  max-width: 11rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: clamp(1rem, 1.3vw, 1.3rem);
 }
 
 .editMark {
   position: absolute;
-  top: 3rem;
+  top: var(--space-1);
   left: 50%;
-  transform: translateX(-50%);
   display: grid;
   place-items: center;
+  width: clamp(6rem, 10vw, 10rem);
+  height: clamp(6rem, 10vw, 10rem);
+  border-radius: var(--radius-md);
+  background: rgb(0 0 0 / 0.55);
+  color: #fff;
+  transform: translateX(-50%);
+}
+
+.editMark svg {
   width: 2.5rem;
   height: 2.5rem;
-  border-radius: var(--radius-full);
-  background: var(--color-overlay);
+}
+
+/* An outlined, spaced-out button under the tiles. */
+.manage {
+  margin-top: var(--space-4);
+  padding: var(--space-2) var(--space-5);
+  border: 1px solid var(--color-text-faint);
+  background: transparent;
+  color: var(--color-text-faint);
+  font-size: clamp(0.9rem, 1.1vw, 1.1rem);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition:
+    color var(--transition-fast),
+    border-color var(--transition-fast);
+}
+
+.manage:hover {
+  border-color: #fff;
   color: #fff;
 }
 
+.manage[aria-pressed='true'] {
+  border-color: #fff;
+  background: #fff;
+  color: #000;
+  font-weight: 700;
+}
+
 .dialog {
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-lg);
   background: var(--color-bg-elevated);
   color: var(--color-text);
-  padding: var(--space-5);
-  min-width: min(26rem, 90vw);
+  padding: var(--space-6);
+  min-width: min(28rem, 90vw);
+  box-shadow: 0 24px 64px rgb(0 0 0 / 0.7);
 }
 
 .dialog::backdrop {
@@ -102,8 +157,12 @@
 .form {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
+  gap: var(--space-4);
   text-align: left;
+}
+
+.form h2 {
+  font-size: var(--text-xl);
 }
 
 .form p {

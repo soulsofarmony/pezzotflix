@@ -1,5 +1,5 @@
-import { screen, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderApp } from '../../test/renderApp.tsx';
 
 const variants = (key: string) => Object.fromEntries([160, 320, 640].map((w) => [String(w), `/video/media/images/${key}?w=${w}`]));
@@ -69,6 +69,7 @@ describe('Home rows', () => {
       { ...item('s', 'Solaris'), state: state(false, 42.4) },
       { ...item('g', 'Gattaca'), available: false },
       { ...item('f', 'Fargo'), state: state(true, 100) },
+      { ...item('t', 'Tenet'), state: state(false, 0.2) },
     ];
     renderApp('/', { 'GET /video/api/v1/home': () => ({ rows: [{ id: 'movies', title: 'Film', items, nextCursor: null }] }) }, { profile });
     expect(await screen.findByRole('link', { name: 'Wall-E · 2020 · Visto' })).toBeTruthy();
@@ -76,6 +77,8 @@ describe('Home rows', () => {
     expect(screen.getByRole('link', { name: 'Gattaca · 2020 · Non disponibile' })).toBeTruthy();
     // A finished item shows no progress bar, so its name has no percentage either.
     expect(screen.getByRole('link', { name: 'Fargo · 2020 · Visto' })).toBeTruthy();
+    // A few seconds of a film are not a progress worth a bar.
+    expect(screen.getByRole('link', { name: 'Tenet · 2020' })).toBeTruthy();
     // Label in name: the visible lines still lead the name.
     for (const name of ['Wall-E', 'Solaris', 'Gattaca']) expect(screen.getByRole('link', { name: new RegExp(`^${name}`) }).getAttribute('aria-label')).toMatch(new RegExp(`^${name} · 2020 · `));
   });
@@ -104,5 +107,97 @@ describe('Home rows', () => {
     const img = document.querySelector('img');
     expect(img?.getAttribute('src')).toBe('/video/media/images/k-a?w=320');
     expect(img?.getAttribute('srcset')).toMatch(/w=160 160w/);
+  });
+});
+
+describe('Home rows: wide cards', () => {
+  it('a backdrop card carries the title artwork; a poster used as a fallback does not', async () => {
+    const art = (type: string, key: string) => ({ type, url: `/video/media/images/${key}`, variants: variants(key) });
+    const items = [
+      { ...item('a', 'Alien'), images: [art('backdrop', 'b-a'), art('logo', 'l-a')] },
+      { ...item('b', 'Blade Runner'), images: [art('poster', 'p-b'), art('logo', 'l-b')] },
+    ];
+    renderApp('/', { 'GET /video/api/v1/home': () => ({ rows: [{ id: 'continue_watching', title: 'Continua a guardare', items, nextCursor: null }] }) }, { profile });
+    const alien = await screen.findByRole('link', { name: 'Alien · 2020' });
+    expect([...alien.querySelectorAll('img')].map((i) => i.getAttribute('src'))).toEqual(['/video/media/images/b-a?w=640', '/video/media/images/l-a?w=320']);
+    // The artwork is decoration here: the title is written under the card.
+    expect(alien.textContent).toBe('Alien 2020');
+    const blade = screen.getByRole('link', { name: 'Blade Runner · 2020' });
+    expect([...blade.querySelectorAll('img')].map((i) => i.getAttribute('src'))).toEqual(['/video/media/images/p-b?w=640']);
+  });
+});
+
+describe('row paging', () => {
+  // jsdom lays nothing out: the sizes of the row and the observer of its size are stood in for.
+  let scrollWidth = 0;
+  const scrollBy = vi.fn();
+
+  beforeEach(() => {
+    scrollWidth = 0;
+    scrollBy.mockClear();
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        private readonly report: () => void;
+        constructor(report: () => void) {
+          this.report = report;
+        }
+        observe(): void {
+          this.report();
+        }
+        disconnect(): void {}
+      },
+    );
+    Object.defineProperty(HTMLUListElement.prototype, 'scrollWidth', { configurable: true, get: () => scrollWidth });
+    Object.defineProperty(HTMLUListElement.prototype, 'clientWidth', { configurable: true, get: () => 1000 });
+    Object.defineProperty(HTMLUListElement.prototype, 'scrollBy', { configurable: true, value: scrollBy });
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    for (const key of ['scrollWidth', 'clientWidth', 'scrollBy']) Reflect.deleteProperty(HTMLUListElement.prototype, key);
+  });
+
+  const filmRow = async () => {
+    const row = (await screen.findByRole('heading', { name: 'Film' })).closest('section');
+    if (!row) throw new Error('row');
+    return row;
+  };
+
+  it('a row with more cards than fit is paged by a button on the side that has more; the buttons are not tab stops', async () => {
+    scrollWidth = 3000;
+    const app = renderApp('/', { 'GET /video/api/v1/home': () => HOME }, { profile });
+    const row = await filmRow();
+    const next = await within(row).findByRole('button', { name: 'Scorri avanti: Film' });
+    expect(next.tabIndex).toBe(-1);
+    expect(within(row).queryByRole('button', { name: 'Scorri indietro: Film' })).toBeNull();
+    await app.user.click(next);
+    const left = () => (scrollBy.mock.lastCall?.[0] as { left: number }).left;
+    // About one row of cards forward (the exact amount depends on the gutters, which jsdom does not lay out).
+    expect(left()).toBeGreaterThan(500);
+    expect(left()).toBeLessThanOrEqual(1000);
+
+    // Scrolled to the end: only the way back is left.
+    const list = within(row).getByRole('list');
+    Object.defineProperty(list, 'scrollLeft', { configurable: true, value: 2000 });
+    fireEvent.scroll(list);
+    const prev = await within(row).findByRole('button', { name: 'Scorri indietro: Film' });
+    expect(within(row).queryByRole('button', { name: 'Scorri avanti: Film' })).toBeNull();
+    await app.user.click(prev);
+    expect(left()).toBeLessThan(-500);
+  });
+
+  it('a row that fits has no buttons, until a refresh brings more cards than fit', async () => {
+    let items = [item('a', 'Alien')];
+    scrollWidth = 1000;
+    const app = renderApp('/', { 'GET /video/api/v1/home': () => ({ rows: [{ id: 'movies', title: 'Film', items, nextCursor: null }] }) }, { profile });
+    const row = await filmRow();
+    expect(within(row).queryByRole('button')).toBeNull();
+
+    // The row keeps its size; only what there is to scroll grows.
+    items = [item('a', 'Alien'), item('b', 'Blade Runner'), item('c', 'Contact')];
+    scrollWidth = 3000;
+    await act(() => app.services.queryClient.invalidateQueries());
+    await waitFor(() => expect(within(row).getAllByRole('listitem')).toHaveLength(3));
+    expect(await within(row).findByRole('button', { name: 'Scorri avanti: Film' })).toBeTruthy();
   });
 });

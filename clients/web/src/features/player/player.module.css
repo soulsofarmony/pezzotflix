@@ -39,8 +39,8 @@
   position: absolute;
   left: 0;
   right: 0;
-  padding: var(--space-3) var(--space-5);
-  transition: opacity 200ms ease-out;
+  padding: var(--space-4) clamp(var(--space-4), 2.5vw, var(--space-7));
+  transition: opacity 250ms ease-out;
   z-index: 2;
 }
 
@@ -48,49 +48,71 @@
   top: 0;
   display: flex;
   align-items: center;
-  gap: var(--space-3);
+  gap: var(--space-4);
+  padding-bottom: var(--space-7);
   background: var(--color-scrim-top);
 }
 
 .titleText {
   font-weight: 700;
-  font-size: var(--text-lg);
+  font-size: clamp(1.15rem, 1.6vw, 1.6rem);
+  text-shadow: 0 1px 4px rgb(0 0 0 / 0.6);
 }
 
 .bottom {
   bottom: 0;
   background: var(--color-scrim-bottom);
-  padding-top: var(--space-7);
+  padding-top: var(--space-8);
 }
 
 .seekRow {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
+  gap: var(--space-4);
 }
 
 .time {
   font-variant-numeric: tabular-nums;
   font-size: var(--text-sm);
-  min-width: 4.5rem;
+  font-weight: 600;
+  min-width: 4rem;
   text-align: center;
+  text-shadow: 0 1px 3px rgb(0 0 0 / 0.6);
 }
 
+/*
+ * The seek bar. --played and --buffered (0 to 1) come from the player; the bar is drawn by .track and the range
+ * input over it shows only its thumb. A thumb's centre moves between half a thumb from each end, so the bar is
+ * inset by the same half thumb and its fills end exactly under the thumb.
+ */
 .seekWrap {
+  /* In px, not rem: the seek preview places itself with the same 16 px thumb (trickplay.ts). */
+  --thumb: 16px;
+  --bar: 0.3rem;
   position: relative;
   flex: 1;
   display: flex;
   align-items: center;
+  height: 1.5rem;
 }
 
-.buffered {
+.seekWrap:hover {
+  --bar: 0.5rem;
+}
+
+.track {
   position: absolute;
-  left: 0;
-  height: 4px;
+  left: calc(var(--thumb) / 2);
+  right: calc(var(--thumb) / 2);
   top: 50%;
+  height: var(--bar);
+  border-radius: var(--radius-full);
+  background:
+    linear-gradient(to right, var(--color-accent) calc(var(--played, 0) * 100%), transparent 0),
+    linear-gradient(to right, rgb(255 255 255 / 0.5) calc(var(--buffered, 0) * 100%), transparent 0),
+    rgb(255 255 255 / 0.25);
   transform: translateY(-50%);
-  background: rgb(255 255 255 / 0.35);
-  border-radius: 2px;
+  transition: height var(--transition-fast);
   pointer-events: none;
 }
 
@@ -98,9 +120,10 @@
   position: absolute;
   top: 50%;
   width: 2px;
-  height: 8px;
+  height: calc(var(--bar) + 0.25rem);
+  /* The marks are placed in percent of the wrapper; the small inset of the bar is within their width. */
   transform: translate(-1px, -50%);
-  background: rgb(255 255 255 / 0.7);
+  background: rgb(0 0 0 / 0.55);
   pointer-events: none;
 }
 
@@ -137,17 +160,106 @@
 
 .seek,
 .volume {
-  accent-color: var(--color-accent);
+  appearance: none;
+  margin: 0;
+  background: transparent;
   cursor: pointer;
 }
 
 .seek {
-  width: 100%;
   position: relative;
+  width: 100%;
+  height: 100%;
 }
 
+.seek::-webkit-slider-runnable-track {
+  height: 100%;
+  background: transparent;
+}
+
+.seek::-moz-range-track {
+  height: 100%;
+  background: transparent;
+}
+
+.seek::-webkit-slider-thumb {
+  appearance: none;
+  width: var(--thumb);
+  height: var(--thumb);
+  /* Centred on the track, which is as tall as the input. */
+  margin-top: calc((1.5rem - var(--thumb)) / 2);
+  border: 0;
+  border-radius: var(--radius-full);
+  background: var(--color-accent);
+  box-shadow: 0 0 4px rgb(0 0 0 / 0.5);
+  transition: transform var(--transition-fast);
+}
+
+.seek::-moz-range-thumb {
+  width: var(--thumb);
+  height: var(--thumb);
+  border: 0;
+  border-radius: var(--radius-full);
+  background: var(--color-accent);
+  box-shadow: 0 0 4px rgb(0 0 0 / 0.5);
+}
+
+.seekWrap:hover .seek::-webkit-slider-thumb {
+  transform: scale(1.3);
+}
+
+.seek:disabled {
+  cursor: default;
+}
+
+.seek:disabled::-webkit-slider-thumb {
+  background: rgb(255 255 255 / 0.5);
+}
+
+.seek:disabled::-moz-range-thumb {
+  background: rgb(255 255 255 / 0.5);
+}
+
+/* The volume: a white bar filled up to --level (0 to 1). */
 .volume {
-  width: 6rem;
+  width: 6.5rem;
+  height: 1.5rem;
+}
+
+.volume::-webkit-slider-runnable-track {
+  height: 0.25rem;
+  border-radius: var(--radius-full);
+  background: linear-gradient(to right, #fff calc(var(--level, 1) * 100%), rgb(255 255 255 / 0.3) 0);
+}
+
+.volume::-moz-range-track {
+  height: 0.25rem;
+  border-radius: var(--radius-full);
+  background: rgb(255 255 255 / 0.3);
+}
+
+.volume::-moz-range-progress {
+  height: 0.25rem;
+  border-radius: var(--radius-full);
+  background: #fff;
+}
+
+.volume::-webkit-slider-thumb {
+  appearance: none;
+  width: 0.85rem;
+  height: 0.85rem;
+  margin-top: -0.3rem;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: #fff;
+}
+
+.volume::-moz-range-thumb {
+  width: 0.85rem;
+  height: 0.85rem;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: #fff;
 }
 
 .controls {
@@ -162,42 +274,68 @@
 }
 
 .mode {
-  margin-left: var(--space-3);
-  padding: 0 var(--space-2);
-  border: 1px solid rgb(255 255 255 / 0.35);
+  margin-left: var(--space-4);
+  padding: 0.1rem var(--space-2);
+  border: 1px solid rgb(255 255 255 / 0.45);
   border-radius: var(--radius-sm);
   font-size: var(--text-xs);
   font-weight: 700;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
 }
 
 .iconButton {
   display: grid;
   place-items: center;
-  width: 2.75rem;
-  height: 2.75rem;
+  flex: none;
+  width: 3.25rem;
+  height: 3.25rem;
   border: 0;
   border-radius: var(--radius-full);
   background: transparent;
   color: #fff;
   cursor: pointer;
+  transition:
+    background var(--transition-fast),
+    transform var(--transition-fast);
 }
 
 .iconButton:hover:not(:disabled) {
-  background: rgb(255 255 255 / 0.12);
+  background: rgb(255 255 255 / 0.14);
+  transform: scale(1.1);
+}
+
+.iconButton:focus-visible {
+  border-radius: var(--radius-full);
 }
 
 .iconButton:disabled {
   opacity: 0.4;
 }
 
+.playButton {
+  width: 3.75rem;
+  height: 3.75rem;
+}
+
 .textButton {
+  padding: var(--space-2) var(--space-3);
   border: 0;
+  border-radius: var(--radius-full);
   background: transparent;
-  color: #fff;
+  color: #e5e5e5;
   font-size: var(--text-sm);
-  text-decoration: underline;
+  font-weight: 600;
+  white-space: nowrap;
   cursor: pointer;
-  padding: var(--space-2);
+  transition:
+    background var(--transition-fast),
+    color var(--transition-fast);
+}
+
+.textButton:hover:not(:disabled) {
+  background: rgb(255 255 255 / 0.14);
+  color: #fff;
 }
 
 .textButton:disabled {
@@ -223,7 +361,8 @@
   padding: var(--space-5);
   border-radius: var(--radius-lg);
   background: var(--color-bg-elevated);
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-border-subtle);
+  box-shadow: 0 20px 60px rgb(0 0 0 / 0.7);
   text-align: left;
 }
 
@@ -251,9 +390,9 @@
 }
 
 .spinner {
-  width: 3rem;
-  height: 3rem;
-  border: 4px solid rgb(255 255 255 / 0.2);
+  width: 4rem;
+  height: 4rem;
+  border: 0.3rem solid rgb(255 255 255 / 0.15);
   border-top-color: var(--color-accent);
   border-radius: var(--radius-full);
   animation: spin 0.9s linear infinite;
@@ -271,10 +410,22 @@
   width: 6rem;
   height: 6rem;
   border-radius: var(--radius-full);
-  border: 0;
-  background: rgb(255 255 255 / 0.9);
-  color: #000;
+  border: 2px solid #fff;
+  background: rgb(0 0 0 / 0.5);
+  color: #fff;
   cursor: pointer;
+  transition:
+    transform var(--transition-fast),
+    background var(--transition-fast);
+}
+
+.bigPlay:hover {
+  background: rgb(0 0 0 / 0.7);
+  transform: scale(1.08);
+}
+
+.bigPlay:focus-visible {
+  border-radius: var(--radius-full);
 }
 
 .notice {
@@ -296,15 +447,16 @@
 .panel {
   position: absolute;
   right: var(--space-5);
-  bottom: 7.5rem;
+  bottom: 9rem;
   z-index: 4;
   width: min(44rem, calc(100vw - 2 * var(--space-5)));
   max-height: 60vh;
   overflow: auto;
   padding: var(--space-4) var(--space-5);
   border-radius: var(--radius-lg);
-  background: rgb(23 25 30 / 0.97);
-  border: 1px solid var(--color-border);
+  background: rgb(26 26 26 / 0.96);
+  border: 1px solid var(--color-border-subtle);
+  box-shadow: 0 20px 60px rgb(0 0 0 / 0.7);
   color: var(--color-text);
 }
 
@@ -359,6 +511,11 @@
 
 .choice:hover {
   background: var(--color-bg-hover);
+}
+
+.choice input {
+  margin-top: 0.2rem;
+  accent-color: #fff;
 }
 
 .tag {

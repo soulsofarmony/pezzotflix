@@ -5,6 +5,7 @@ import { t } from '../i18n/t.ts';
 import styles from './ItemCard.module.css';
 import { Icon } from './Icon.tsx';
 import { pickImage, placeholderHue } from './images.ts';
+import { TitleLogo } from './TitleLogo.tsx';
 
 /** "S1E3", or null without both numbers. */
 export function episodeCode(item: ItemSummary): string | null {
@@ -41,10 +42,10 @@ function cardLines(item: ItemSummary): { heading: string; sub: string | null } {
   return { heading, sub };
 }
 
-/** Progress shown on a card: started and not finished, else null. */
+/** Progress shown on a card: started and not finished, else null. Under half a percent there is nothing to draw. */
 function cardProgress(item: ItemSummary): number | null {
-  const p = item.state?.progressPercent ?? 0;
-  return p > 0 && p < 100 ? Math.round(p) : null;
+  const p = Math.round(item.state?.progressPercent ?? 0);
+  return p > 0 && p < 100 ? p : null;
 }
 
 /**
@@ -71,21 +72,37 @@ export function cardLabel(item: ItemSummary): string {
 /** The visual part of a card; the caller wraps it in its link element. */
 export function ItemCardBody({ item, wide = false }: ItemCardProps): ReactElement {
   const img = pickImage(item.images, wide ? ['backdrop', 'still', 'thumbnail', 'poster'] : ['poster', 'thumbnail', 'still'], wide ? 640 : 320);
+  // A backdrop carries no title: the title artwork goes over it, when the work has one.
+  const logo = wide && item.images?.some((i) => i.type === 'backdrop') ? pickImage(item.images, ['logo'], 320) : null;
   const { heading, sub } = cardLines(item);
   const progress = cardProgress(item);
   return (
     <div className={`${styles.card} ${wide ? styles.wide : ''}`}>
       <div className={styles.media} style={img ? undefined : { ['--hue' as string]: placeholderHue(item.title) }}>
         {img ? (
-          <img src={img.src} srcSet={img.srcSet} sizes={wide ? '(min-width: 1200px) 22vw, 45vw' : '(min-width: 1200px) 12rem, 30vw'} alt="" loading="lazy" decoding="async" />
+          <img
+            className={styles.art}
+            src={img.src}
+            srcSet={img.srcSet}
+            sizes={wide ? '(min-width: 1700px) 20vw, (min-width: 1100px) 25vw, (min-width: 800px) 33vw, 50vw' : '(min-width: 1700px) 12vw, (min-width: 1100px) 16vw, (min-width: 800px) 20vw, 30vw'}
+            alt=""
+            loading="lazy"
+            decoding="async"
+          />
         ) : (
           // The title on the placeholder is drawn by CSS (attr): text here would repeat the title in the visible
           // label of the link and break label-in-name.
           <span className={styles.placeholder} data-text={heading} aria-hidden="true" />
         )}
+        {logo && <TitleLogo image={logo} className={styles.logo} sizes="12rem" lazy />}
+        {wide && (
+          <span className={styles.playHint} aria-hidden="true">
+            <Icon name="play" size={28} />
+          </span>
+        )}
         {item.state?.watched && (
           <span className={styles.watched} title={t('item.watched')}>
-            <Icon name="check" size={16} />
+            <Icon name="check" size={14} />
             <span className="visually-hidden">{t('item.watched')}</span>
           </span>
         )}

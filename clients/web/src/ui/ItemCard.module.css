@@ -1,32 +1,77 @@
+/* The card fills the cell its row or grid gives it (catalog.module.css). */
 .card {
+  /* The containing block of the visually hidden texts: without it they escape the row's scroll container and
+     widen the page. */
+  position: relative;
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
-  width: var(--poster-width);
-}
-
-.wide {
-  width: calc(var(--poster-width) * 1.9);
+  width: 100%;
+  min-width: 0;
 }
 
 .media {
   position: relative;
   aspect-ratio: 2 / 3;
+  margin-bottom: var(--space-2);
   border-radius: var(--radius-md);
   overflow: hidden;
-  background: linear-gradient(160deg, hsl(var(--hue, 220) 45% 28%), hsl(calc(var(--hue, 220) + 40) 50% 12%));
-  box-shadow: var(--shadow-card);
-  transition: transform var(--transition-fast);
+  background: linear-gradient(160deg, hsl(var(--hue, 220) 42% 26%), hsl(calc(var(--hue, 220) + 40) 48% 11%));
+  transition:
+    transform var(--transition-card),
+    box-shadow var(--transition-card);
 }
 
 .wide .media {
   aspect-ratio: 16 / 9;
 }
 
-.media img {
+/* Artwork that is still loading shows a neutral tile, not the placeholder colours. */
+.media:has(.art) {
+  background: var(--color-bg-raised);
+}
+
+.art {
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+
+/* A backdrop gets a dark foot, for the title artwork and the progress bar. */
+.wide .media::after {
+  content: '';
+  position: absolute;
+  inset: 45% 0 0;
+  background: linear-gradient(to top, rgb(0 0 0 / 0.8), transparent);
+  pointer-events: none;
+}
+
+.logo {
+  position: absolute;
+  left: 6%;
+  bottom: 10%;
+  z-index: 1;
+  width: 46%;
+  height: 34%;
+}
+
+.playHint {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 3.25rem;
+  height: 3.25rem;
+  border: 2px solid #fff;
+  border-radius: var(--radius-full);
+  background: rgb(0 0 0 / 0.55);
+  color: #fff;
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(0.85);
+  transition:
+    opacity var(--transition-card),
+    transform var(--transition-card);
 }
 
 .placeholder {
@@ -49,19 +94,22 @@
   position: absolute;
   top: var(--space-2);
   right: var(--space-2);
+  z-index: 1;
   display: grid;
   place-items: center;
-  width: 1.5rem;
-  height: 1.5rem;
+  width: 1.4rem;
+  height: 1.4rem;
+  border: 1.5px solid rgb(255 255 255 / 0.85);
   border-radius: var(--radius-full);
-  background: var(--color-success);
-  color: #06210f;
+  background: rgb(0 0 0 / 0.6);
+  color: #fff;
 }
 
 .unavailable {
   position: absolute;
   top: var(--space-2);
   left: var(--space-2);
+  z-index: 1;
   display: grid;
   place-items: center;
   width: 1.5rem;
@@ -77,11 +125,12 @@
   position: absolute;
   top: var(--space-2);
   left: var(--space-2);
+  z-index: 1;
   display: grid;
   place-items: center;
   height: 1.5rem;
   padding: 0 var(--space-2);
-  border: 1px solid var(--color-border);
+  border: 1px solid rgb(255 255 255 / 0.4);
   border-radius: var(--radius-sm);
   background: rgb(0 0 0 / 0.7);
   font-size: var(--text-xs);
@@ -103,8 +152,9 @@
   left: 0;
   right: 0;
   bottom: 0;
-  height: 4px;
-  background: rgb(255 255 255 / 0.25);
+  z-index: 1;
+  height: 0.25rem;
+  background: rgb(255 255 255 / 0.3);
 }
 
 .progress span {
@@ -116,6 +166,7 @@
 .title {
   font-size: var(--text-sm);
   font-weight: 600;
+  line-height: 1.35;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -123,17 +174,38 @@
 
 .sub {
   font-size: var(--text-xs);
+  line-height: 1.35;
   color: var(--color-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 a:hover .media,
 a:focus-visible .media {
-  transform: scale(1.04);
+  transform: scale(1.045);
+  box-shadow: var(--shadow-card);
+}
+
+a:focus-visible .media {
+  box-shadow:
+    var(--focus-ring),
+    var(--shadow-card);
+}
+
+a:hover .playHint,
+a:focus-visible .playHint {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
 }
 
 @media (prefers-reduced-motion: reduce) {
   a:hover .media,
   a:focus-visible .media {
     transform: none;
+  }
+
+  .playHint {
+    transition: none;
   }
 }

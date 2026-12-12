@@ -1,82 +1,311 @@
 .row {
-  margin-bottom: var(--space-6);
+  position: relative;
+  margin-bottom: var(--space-5);
 }
 
 .rowHeader {
   display: flex;
   align-items: baseline;
-  justify-content: space-between;
   gap: var(--space-4);
   padding: 0 var(--page-gutter);
-  margin-bottom: var(--space-3);
 }
 
 .rowTitle {
-  font-size: var(--text-lg);
+  font-size: clamp(1.1rem, 1.4vw, 1.4rem);
+  font-weight: 700;
+  color: #e5e5e5;
 }
 
+/* "Vedi tutti" follows the title and shows itself with the row. */
+.seeAll {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--color-text-muted);
+  text-decoration: none;
+  opacity: 0;
+  transform: translateX(-0.5rem);
+  transition:
+    opacity var(--transition-card),
+    transform var(--transition-card),
+    color var(--transition-fast);
+}
+
+.seeAll::after {
+  content: ' ›';
+}
+
+.seeAll:hover {
+  color: #fff;
+}
+
+.row:hover .seeAll,
+.row:focus-within .seeAll {
+  opacity: 1;
+  transform: none;
+}
+
+/* Without a pointer that hovers (touch) the link is always there. */
+@media (hover: none) {
+  .seeAll {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.rowBody {
+  position: relative;
+}
+
+/*
+ * The cards of a row share its width exactly (--cols-*), and the side padding is the page gutter: the next card
+ * shows in the gutter, which says the row goes on. The vertical padding is the room a card needs to grow on hover,
+ * because a scroll container clips what leaves it.
+ */
 .rowList {
+  --cols: var(--cols-poster);
   display: flex;
-  gap: var(--space-3);
+  gap: var(--card-gap);
   margin: 0;
-  padding: var(--space-2) var(--page-gutter) var(--space-3);
+  padding: var(--space-3) var(--page-gutter) var(--space-2);
   list-style: none;
   overflow-x: auto;
+  overflow-y: hidden;
   scroll-snap-type: x proximity;
-  scrollbar-width: thin;
+  /* A card snaps to the gutter, in line with the row title, not to the window edge. */
+  scroll-padding-inline: var(--page-gutter);
+  scrollbar-width: none;
+}
+
+.rowList::-webkit-scrollbar {
+  display: none;
+}
+
+.rowWide {
+  --cols: var(--cols-wide);
 }
 
 .rowList > li {
-  flex: none;
+  flex: 0 0 calc((100% - (var(--cols) - 1) * var(--card-gap)) / var(--cols));
+  min-width: 0;
   scroll-snap-align: start;
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  .rowList {
+    scroll-behavior: smooth;
+  }
+}
+
+/* Paging buttons: a strip over each gutter, as tall as the artwork. */
+.rowNav {
+  position: absolute;
+  top: var(--space-3);
+  /* The bottom leaves out the two text lines under the artwork. */
+  bottom: calc(var(--space-2) + var(--space-2) + 2.7 * var(--text-sm));
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  width: var(--page-gutter);
+  min-width: 2.5rem;
+  padding: 0;
+  border: 0;
+  background: rgb(20 20 20 / 0.55);
+  color: #fff;
+  cursor: pointer;
+  opacity: 0;
+  transition:
+    opacity var(--transition-card),
+    background var(--transition-fast);
+}
+
+.rowNav svg {
+  transition: transform var(--transition-fast);
+}
+
+.rowNav:hover {
+  background: rgb(20 20 20 / 0.8);
+}
+
+.rowNav:hover svg {
+  transform: scale(1.25);
+}
+
+.rowPrev {
+  left: 0;
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+}
+
+.rowNext {
+  right: 0;
+  border-radius: var(--radius-md) 0 0 var(--radius-md);
+}
+
+.row:hover .rowNav {
+  opacity: 1;
+}
+
+/* Touch screens scroll the row with a finger. */
+@media (hover: none) {
+  .rowNav {
+    display: none;
+  }
+}
+
 .cardLink {
+  position: relative;
   display: block;
   text-decoration: none;
   border-radius: var(--radius-md);
 }
 
+/* The ring is drawn on the artwork (ItemCard.module.css), not around the text lines too. */
 .cardLink:focus-visible {
   box-shadow: none;
 }
 
-.cardLink:focus-visible > div > div:first-child {
-  box-shadow: var(--focus-ring);
+/* A card that grows goes over its neighbours. */
+.rowList > li:hover,
+.rowList > li:focus-within,
+.grid > li:hover,
+.grid > li:focus-within {
+  position: relative;
+  z-index: 2;
 }
 
 .grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(var(--poster-width), 1fr));
-  gap: var(--space-5) var(--space-3);
+  grid-template-columns: repeat(var(--cols-poster), minmax(0, 1fr));
+  gap: var(--space-6) var(--card-gap);
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.grid > li > a > div {
-  width: 100%;
+.pageHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-4) var(--space-6);
+  margin-bottom: var(--space-6);
 }
 
-.seeAll {
-  font-size: var(--text-sm);
-  color: var(--color-text-muted);
+.pageHeader h1 {
+  margin: 0;
+  font-size: var(--text-2xl);
+  font-weight: 800;
+  letter-spacing: -0.01em;
 }
 
 .toolbar {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
-  gap: var(--space-4);
-  margin-bottom: var(--space-5);
+  gap: var(--space-3);
+}
+
+/* Compact controls: the label sits inside the frame, before the value. */
+.filter {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding-left: var(--space-3);
+  border: 1px solid rgb(255 255 255 / 0.35);
+  border-radius: var(--radius-sm);
+  background: rgb(0 0 0 / 0.6);
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+  transition: border-color var(--transition-fast);
+}
+
+.filter:hover,
+.filter:focus-within {
+  border-color: #fff;
+}
+
+.filter select {
+  min-height: 2.25rem;
+  padding: 0 var(--space-2) 0 var(--space-1);
+  border: 0;
+  background: transparent;
+  color: #fff;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.filter select:focus-visible {
+  box-shadow: none;
+  outline: none;
+}
+
+.filter:has(select:focus-visible) {
+  box-shadow: var(--focus-ring);
+}
+
+.filter option {
+  background: var(--color-bg-elevated);
+  color: #fff;
 }
 
 .more {
-  margin-top: var(--space-6);
+  margin-top: var(--space-7);
   display: flex;
   justify-content: center;
 }
 
-.home {
-  padding-top: var(--space-5);
+/* Search: one large field, the kind filter next to it. */
+.searchBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: var(--space-3);
+  margin: var(--space-4) 0 var(--space-6);
+}
+
+.searchField {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex: 1 1 22rem;
+  padding: 0 var(--space-4);
+  border: 1px solid rgb(255 255 255 / 0.35);
+  border-radius: var(--radius-sm);
+  background: rgb(0 0 0 / 0.6);
+  color: var(--color-text-muted);
+  transition: border-color var(--transition-fast);
+}
+
+.searchField:hover,
+.searchField:focus-within {
+  border-color: #fff;
+  color: #fff;
+}
+
+/* The input's own ring is off (it would cut the frame in two): the frame shows the keyboard focus. */
+.searchField:has(input:focus-visible) {
+  box-shadow: var(--focus-ring);
+}
+
+.searchField input {
+  flex: 1;
+  min-width: 0;
+  min-height: 3.5rem;
+  border: 0;
+  background: transparent;
+  color: #fff;
+  font-size: var(--text-lg);
+}
+
+.searchField input::placeholder {
+  color: var(--color-text-faint);
+}
+
+.searchField input:focus-visible {
+  box-shadow: none;
+  outline: none;
+}
+
+.searchHint {
+  margin: 0;
+  color: var(--color-text-muted);
 }

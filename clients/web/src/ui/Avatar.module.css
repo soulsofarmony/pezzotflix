@@ -1,0 +1,21 @@
+/* 1em is the side of the tile: the caller sets the font size. */
+.avatar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 1em;
+  height: 1em;
+  border-radius: 0.07em;
+  background:
+    radial-gradient(120% 90% at 20% 0%, rgb(255 255 255 / 0.28), transparent 55%),
+    linear-gradient(150deg, hsl(var(--hue, 210) 68% 46%), hsl(calc(var(--hue, 210) + 45) 70% 24%));
+  color: #fff;
+  line-height: 1;
+}
+
+.avatar::before {
+  content: attr(data-initial);
+  font-size: 0.46em;
+  font-weight: 800;
+  text-shadow: 0 0.04em 0.12em rgb(0 0 0 / 0.35);
+}

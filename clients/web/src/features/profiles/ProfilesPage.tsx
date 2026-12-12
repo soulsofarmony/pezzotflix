@@ -7,9 +7,9 @@ import { useCreateProfile, useProfiles, useSelectProfile, useUpdateProfile } fro
 import type { Profile } from '../../api/types.ts';
 import { useServices } from '../../app/services.tsx';
 import { t } from '../../i18n/t.ts';
+import { Avatar } from '../../ui/Avatar.tsx';
 import { errorMessage } from '../../ui/errors.ts';
 import { Icon } from '../../ui/Icon.tsx';
-import { placeholderHue } from '../../ui/images.ts';
 import { ErrorView, QueryFallback } from '../../ui/Status.tsx';
 import styles from './profiles.module.css';
 
@@ -60,7 +60,7 @@ export function ProfilesPage(): ReactElement {
           <li key={p.id}>
             {managing ? (
               <button type="button" className={styles.profile} onClick={(e) => openDialog({ mode: 'rename', profile: p }, e.currentTarget)}>
-                <Avatar name={p.name} />
+                <Avatar name={p.name} className={styles.avatar} />
                 <span className={styles.name}>{p.name}</span>
                 <span className={styles.editMark} aria-hidden="true">
                   <Icon name="edit" size={18} />
@@ -69,7 +69,7 @@ export function ProfilesPage(): ReactElement {
               </button>
             ) : (
               <button type="button" className={styles.profile} onClick={() => pick(p)} disabled={select.isPending} aria-label={t('profiles.pick', { name: p.name })}>
-                <Avatar name={p.name} />
+                <Avatar name={p.name} className={styles.avatar} />
                 <span className={styles.name}>{p.name}</span>
               </button>
             )}
@@ -78,28 +78,20 @@ export function ProfilesPage(): ReactElement {
         <li>
           <button type="button" className={styles.profile} onClick={(e) => openDialog({ mode: 'create' }, e.currentTarget)}>
             <span className={`${styles.avatar} ${styles.add}`} aria-hidden="true">
-              <Icon name="plus" size={40} />
+              <Icon name="plus" size={56} />
             </span>
             <span className={styles.name}>{t('profiles.add')}</span>
           </button>
         </li>
       </ul>
       {list.length > 0 && (
-        <button type="button" className="btn" onClick={() => setManaging((m) => !m)} aria-pressed={managing}>
+        <button type="button" className={styles.manage} onClick={() => setManaging((m) => !m)} aria-pressed={managing}>
           {managing ? t('profiles.done') : t('profiles.manage')}
         </button>
       )}
       {editing && <ProfileDialog editing={editing} onClosed={dialogClosed} />}
     </div>
   );
-}
-
-/**
- * The initial is drawn by CSS (attr): as text it would be part of the button's visible label ("S Simone"), which
- * then no longer matches the accessible name "Guarda come Simone" (WCAG 2.5.3, axe label-content-name-mismatch).
- */
-function Avatar({ name }: { name: string }): ReactElement {
-  return <span className={styles.avatar} style={{ ['--hue' as string]: placeholderHue(name) }} data-initial={name.trim().charAt(0).toLocaleUpperCase('it-IT')} aria-hidden="true" />;
 }
 
 /** onClosed: the dialog has closed (Esc, Annulla, or a save), through the dialog's own close event when it has one. */

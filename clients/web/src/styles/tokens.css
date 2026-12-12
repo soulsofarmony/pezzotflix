@@ -2,24 +2,29 @@
 :root {
   color-scheme: dark;
 
-  --color-bg: #0e0f12;
-  --color-bg-elevated: #17191e;
-  --color-bg-raised: #20232a;
-  --color-bg-hover: #2a2e37;
-  --color-border: #2f333c;
-  --color-text: #eceef2;
-  --color-text-muted: #a3a8b4;
-  --color-text-faint: #7b8190;
-  --color-accent: #e5383b;
-  --color-accent-strong: #ff4d50;
+  --color-bg: #141414;
+  --color-bg-elevated: #1d1d1d;
+  --color-bg-raised: #2a2a2a;
+  --color-bg-hover: #383838;
+  --color-border: #404040;
+  --color-border-subtle: rgb(255 255 255 / 0.1);
+  --color-text: #f4f4f4;
+  --color-text-muted: #b3b3b3;
+  --color-text-faint: #8c8c8c;
+  --color-accent: #e50914;
+  /* Pressed and hover state of the accent: darker, so white text keeps its contrast. */
+  --color-accent-strong: #c1070f;
   --color-accent-text: #ffffff;
-  --color-success: #3ec27a;
+  --color-success: #46d369;
   --color-warning: #f2b33d;
   --color-danger: #ff6b6b;
-  --color-focus: #6fb8ff;
+  --color-focus: #ffffff;
   --color-overlay: rgb(0 0 0 / 0.72);
-  --color-scrim-top: linear-gradient(to bottom, rgb(0 0 0 / 0.75), transparent);
-  --color-scrim-bottom: linear-gradient(to top, rgb(0 0 0 / 0.85), transparent);
+  /* Translucent grey of the secondary buttons, readable over artwork. */
+  --color-glass: rgb(109 109 110 / 0.7);
+  --color-glass-hover: rgb(109 109 110 / 0.45);
+  --color-scrim-top: linear-gradient(to bottom, rgb(0 0 0 / 0.8), rgb(0 0 0 / 0.45) 45%, transparent);
+  --color-scrim-bottom: linear-gradient(to top, rgb(0 0 0 / 0.9), rgb(0 0 0 / 0.55) 50%, transparent);
 
   --font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   --font-mono: ui-monospace, 'Cascadia Mono', 'Segoe UI Mono', Consolas, monospace;
@@ -29,6 +34,7 @@
   --text-lg: 1.25rem;
   --text-xl: 1.75rem;
   --text-2xl: 2.5rem;
+  --text-3xl: clamp(2.25rem, 4.4vw, 4.5rem);
 
   --space-1: 0.25rem;
   --space-2: 0.5rem;
@@ -39,16 +45,61 @@
   --space-7: 3rem;
   --space-8: 4rem;
 
-  --radius-sm: 4px;
-  --radius-md: 8px;
-  --radius-lg: 12px;
+  --radius-sm: 3px;
+  --radius-md: 5px;
+  --radius-lg: 8px;
   --radius-full: 999px;
 
-  --page-gutter: clamp(1rem, 4vw, 3.5rem);
-  --poster-width: clamp(8.5rem, 13vw, 12rem);
-  --header-height: 4rem;
+  --page-gutter: clamp(1rem, 4vw, 6.5rem);
+  --header-height: 4.25rem;
 
-  --focus-ring: 0 0 0 3px var(--color-focus);
-  --shadow-card: 0 8px 24px rgb(0 0 0 / 0.45);
-  --transition-fast: 120ms ease-out;
+  /* Cards in a row or a grid line: the card width follows from the count, so a row ends on a whole card. */
+  --cols-poster: 3;
+  --cols-wide: 2;
+  --card-gap: clamp(0.375rem, 0.5vw, 0.75rem);
+
+  --focus-ring: 0 0 0 2px var(--color-bg), 0 0 0 4px var(--color-focus);
+  --shadow-card: 0 10px 28px rgb(0 0 0 / 0.6);
+  --transition-fast: 140ms ease-out;
+  --transition-card: 220ms cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+@media (min-width: 500px) {
+  :root {
+    --cols-poster: 4;
+  }
+}
+
+@media (min-width: 800px) {
+  :root {
+    --cols-poster: 5;
+    --cols-wide: 3;
+  }
+}
+
+@media (min-width: 1100px) {
+  :root {
+    --cols-poster: 6;
+    --cols-wide: 4;
+  }
+}
+
+@media (min-width: 1400px) {
+  :root {
+    --cols-poster: 7;
+  }
+}
+
+@media (min-width: 1700px) {
+  :root {
+    --cols-poster: 8;
+    --cols-wide: 5;
+  }
+}
+
+@media (min-width: 2200px) {
+  :root {
+    --cols-poster: 9;
+    --cols-wide: 6;
+  }
 }

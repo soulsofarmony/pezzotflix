@@ -1,116 +1,181 @@
+/*
+ * The header keeps its place in the flow (sticky), so a plain page starts under it; a page with a hero pulls
+ * itself up by --header-height and shows through the header until the page scrolls.
+ */
 .header {
   position: sticky;
   top: 0;
-  z-index: 10;
+  z-index: 20;
   display: flex;
   align-items: center;
-  gap: var(--space-6);
+  gap: clamp(var(--space-3), 2.5vw, var(--space-7));
   height: var(--header-height);
   padding: 0 var(--page-gutter);
-  background: linear-gradient(to bottom, rgb(14 15 18 / 0.97), rgb(14 15 18 / 0.88));
-  backdrop-filter: blur(8px);
-  border-bottom: 1px solid rgb(255 255 255 / 0.04);
+  background-color: transparent;
+  background-image: linear-gradient(to bottom, rgb(0 0 0 / 0.75) 0%, rgb(0 0 0 / 0.35) 55%, transparent 100%);
+  transition: background-color 350ms ease;
+}
+
+.solid {
+  background-color: var(--color-bg);
 }
 
 .brand {
-  font-size: var(--text-lg);
-  font-weight: 800;
-  letter-spacing: 0.02em;
+  flex: none;
+  font-size: 1.6rem;
+  font-weight: 900;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  text-transform: uppercase;
   color: var(--color-accent);
   text-decoration: none;
+  text-shadow: 0 1px 2px rgb(0 0 0 / 0.5);
 }
 
 .nav {
   display: flex;
   align-items: center;
-  gap: var(--space-4);
+  gap: clamp(var(--space-3), 1.4vw, var(--space-5));
   flex: 1;
+  min-width: 0;
+  /* Room for the focus ring of the links, which the scroll container would clip. */
+  padding: var(--space-2) var(--space-1);
   overflow-x: auto;
   scrollbar-width: none;
 }
 
+.nav::-webkit-scrollbar {
+  display: none;
+}
+
 .nav a {
-  color: var(--color-text-muted);
+  color: #e5e5e5;
   text-decoration: none;
   font-size: var(--text-sm);
-  font-weight: 600;
   white-space: nowrap;
-  padding: var(--space-1) 0;
+  transition: color var(--transition-fast);
 }
 
 .nav a:hover {
-  color: var(--color-text);
+  color: var(--color-text-muted);
 }
 
 .nav a.active {
-  color: var(--color-text);
+  color: #fff;
+  font-weight: 700;
 }
 
-.adminLink {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.badge {
-  display: inline-grid;
-  place-items: center;
-  min-width: 1.25rem;
-  height: 1.25rem;
-  padding: 0 var(--space-1);
-  border-radius: var(--radius-full);
-  background: var(--color-accent);
-  color: var(--color-accent-text);
-  font-size: var(--text-xs);
+.spacer {
+  flex: 1;
 }
 
 .tools {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
+  gap: var(--space-2);
+  flex: none;
 }
 
 .iconLink {
+  position: relative;
   display: grid;
   place-items: center;
   width: 2.5rem;
   height: 2.5rem;
   border-radius: var(--radius-full);
-  color: var(--color-text);
+  color: #fff;
+  transition: background var(--transition-fast);
 }
 
-.iconLink:hover {
-  background: var(--color-bg-hover);
+.iconLink svg {
+  width: 1.5rem;
+  height: 1.5rem;
+}
+
+.iconLink:hover,
+.iconLink.active {
+  background: rgb(255 255 255 / 0.14);
+}
+
+.badge {
+  position: absolute;
+  top: 0;
+  right: -0.15rem;
+  display: grid;
+  place-items: center;
+  min-width: 1.15rem;
+  height: 1.15rem;
+  padding: 0 0.3rem;
+  border-radius: var(--radius-full);
+  background: var(--color-accent);
+  color: var(--color-accent-text);
+  font-size: 0.7rem;
+  font-weight: 700;
+  line-height: 1;
 }
 
 .profile {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
-  padding: var(--space-1) var(--space-3);
-  border-radius: var(--radius-full);
-  background: var(--color-bg-raised);
+  margin-left: var(--space-2);
+  padding: var(--space-1);
+  border-radius: var(--radius-md);
   text-decoration: none;
   font-size: var(--text-sm);
   font-weight: 600;
+  color: #e5e5e5;
+}
+
+.profile:hover {
+  color: #fff;
+}
+
+.profile:hover .avatar {
+  box-shadow: 0 0 0 2px #fff;
+}
+
+.avatar {
+  font-size: 2rem;
+  border-radius: var(--radius-sm);
+  transition: box-shadow var(--transition-fast);
 }
 
 .main {
-  min-height: calc(100vh - var(--header-height) - 4rem);
+  min-height: calc(100vh - var(--header-height) - 6rem);
 }
 
 .main:focus {
   outline: none;
+  box-shadow: none;
 }
 
 .footer {
-  padding: var(--space-5) var(--page-gutter);
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  margin-top: var(--space-6);
+  padding: var(--space-5) var(--page-gutter) var(--space-6);
   color: var(--color-text-faint);
   font-size: var(--text-sm);
 }
 
+.footer a:hover {
+  color: var(--color-text);
+}
+
+.footerBrand {
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
 @media (max-width: 720px) {
-  .header {
-    gap: var(--space-3);
+  .brand {
+    font-size: 1.25rem;
+  }
+
+  .profileName {
+    display: none;
   }
 }

@@ -32,38 +32,39 @@ export function BrowsePage(): ReactElement {
 
   return (
     <div className="page">
-      <h1 className="page-title">{title}</h1>
-      <div className={styles.toolbar}>
-        <label className="field" htmlFor={sortId}>
-          {t('browse.sort')}
-          <select id={sortId} className="select" value={search.sort ?? 'title'} onChange={(e) => update({ sort: e.target.value as BrowseSearch['sort'] })}>
-            {SORTS.map((s) => (
-              <option key={s} value={s}>
-                {t(`browse.sort.${s}`)}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="field" htmlFor={orderId}>
-          {t('browse.order')}
-          <select id={orderId} className="select" value={search.order ?? 'asc'} onChange={(e) => update({ order: e.target.value as BrowseSearch['order'] })}>
-            <option value="asc">{t('browse.order.asc')}</option>
-            <option value="desc">{t('browse.order.desc')}</option>
-          </select>
-        </label>
-        <label className="field" htmlFor={watchedId}>
-          {t('browse.filterWatched')}
-          <select
-            id={watchedId}
-            className="select"
-            value={search.watched === undefined ? 'any' : search.watched ? 'watched' : 'unwatched'}
-            onChange={(e) => update({ watched: e.target.value === 'any' ? undefined : e.target.value === 'watched' })}
-          >
-            <option value="any">{t('browse.filter.any')}</option>
-            <option value="unwatched">{t('browse.filter.unwatched')}</option>
-            <option value="watched">{t('browse.filter.watched')}</option>
-          </select>
-        </label>
+      <div className={styles.pageHeader}>
+        <h1>{title}</h1>
+        <div className={styles.toolbar}>
+          <label className={styles.filter} htmlFor={sortId}>
+            {t('browse.sort')}
+            <select id={sortId} value={search.sort ?? 'title'} onChange={(e) => update({ sort: e.target.value as BrowseSearch['sort'] })}>
+              {SORTS.map((s) => (
+                <option key={s} value={s}>
+                  {t(`browse.sort.${s}`)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className={styles.filter} htmlFor={orderId}>
+            {t('browse.order')}
+            <select id={orderId} value={search.order ?? 'asc'} onChange={(e) => update({ order: e.target.value as BrowseSearch['order'] })}>
+              <option value="asc">{t('browse.order.asc')}</option>
+              <option value="desc">{t('browse.order.desc')}</option>
+            </select>
+          </label>
+          <label className={styles.filter} htmlFor={watchedId}>
+            {t('browse.filterWatched')}
+            <select
+              id={watchedId}
+              value={search.watched === undefined ? 'any' : search.watched ? 'watched' : 'unwatched'}
+              onChange={(e) => update({ watched: e.target.value === 'any' ? undefined : e.target.value === 'watched' })}
+            >
+              <option value="any">{t('browse.filter.any')}</option>
+              <option value="unwatched">{t('browse.filter.unwatched')}</option>
+              <option value="watched">{t('browse.filter.watched')}</option>
+            </select>
+          </label>
+        </div>
       </div>
       {!items.data && <QueryFallback query={items} />}
       {items.data && all.length === 0 && <Empty>{t('browse.empty')}</Empty>}
